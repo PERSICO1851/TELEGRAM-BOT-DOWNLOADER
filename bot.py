@@ -106,7 +106,9 @@ def main() -> None:
     app = (Application
            .builder()
            .token(TOKEN)
-           .write_timeout(30)
+            .connect_timeout(20)
+            .write_timeout(120)
+            .read_timeout(60)
            .post_init(post_init)
            .build()
            )
