@@ -1,6 +1,12 @@
 from config import ALLOWED_ID,TOKEN,TEMP_DIR
-from telegram import Update
-from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram import BotCommand, Update
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
 from downloader import download
 
 # Function that verifies if USER.ID is the same as ALLOWED one
@@ -11,6 +17,12 @@ def autho(update : Update) -> bool:
     is_allowed = user.id in ALLOWED_ID
     return False if not is_allowed else True
 
+async def post_init(application: Application) -> None:
+    await application.bot.set_my_commands([
+        BotCommand("start","Launch App"),
+        BotCommand("tiktok","Download a tiktok video: /tiktok [URL]"),
+        BotCommand("tikmult","Download multiple tiktok videos separate by space: /tikmult [] []")
+    ])
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not autho(update):
@@ -30,19 +42,20 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(testo,parse_mode="Markdown")
     path_video = None
 
+
 async def tiktok(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not autho(update):
         return
     MAX_SIZE = 50 * 1024 * 1024 # telegram can only send max 50mb videos
-    URL = update.message.text.strip().split() if update.message and update.message.text else None
-    if URL:
+    URL = update.message.text.strip().split() if update.message and update.message.text else []
+    if URL and len(URL) > 1:
         try:
             path_video = download(URL[1])
+            await update.message.reply_text(f"Video Downloading from {URL} ⏱️")
             if path_video.stat().st_size > MAX_SIZE:
                 await update.message.reply_text(f"Error: File Maggiore di 50mb")
             else:
                 with path_video.open("rb") as video_file:
-                    await update.message.reply_text(f"Video Downloading from {URL} ⏱️")
                     await update.message.reply_video(path_video)
                     await update.message.reply_text(f"Success! Video downloaded from {URL} ✅") 
         except RuntimeError as err:
@@ -54,13 +67,52 @@ async def tiktok(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     else:
         await update.message.reply_text(f"Error: {URL}, URL Nullo")
     
+async def tikmult(update: Update,context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not autho(update):
+        return
+    texts = update.message.text.strip().split() if update.message and update.message.text else []
+    if texts[1:] == []:
+        await update.message.reply_text(f"Error: {texts}, URL Nullo")
+        return
+    else:
+        urls = texts[1:]
+    counter = 1
+    if urls and len(urls) > 1:
+        for url in urls:
+            if url:
+                try:
+                    path_video = download(url)
+                    await update.message.reply_text(f"Video {counter} Downloading from {url} ⏱️")
+                    MAX_SIZE = 50 * 1024 * 1024
+                    if path_video.stat().st_size > MAX_SIZE:
+                        await update.message.reply_text(f"Error: File Maggiore di 50mb")
+                    else:
+                        with path_video.open("rb") as video_file:
+                            await update.message.reply_video(video_file)
+                            await update.message.reply_text(f"Success! Video downloaded from {url} ✅") 
+                except RuntimeError as err:
+                    await update.message.reply_text(f"Error: {str(str(err).split(":")[-1])}")
+                    continue
+                finally:
+                    counter += 1
+                    if path_video:
+                        path_video.unlink(missing_ok=True) #cancella i file su disco 
+    else:
+        await update.message.reply_text(f"Error: {texts}, URL Nullo")
 
 
 
 def main() -> None:
-    app = Application.builder().token(TOKEN).build()
+    app = (Application
+           .builder()
+           .token(TOKEN)
+           .write_timeout(30)
+           .post_init(post_init)
+           .build()
+           )
     app.add_handler(CommandHandler("start",start))
     app.add_handler(CommandHandler("tiktok",tiktok))
+    app.add_handler(CommandHandler("tikmult",tikmult))
     app.run_polling()
 
 

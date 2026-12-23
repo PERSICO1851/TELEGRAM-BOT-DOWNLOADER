@@ -2,6 +2,7 @@ from pathlib import Path
 import yt_dlp
 from yt_dlp.utils import DownloadError
 from config import TEMP_DIR,cookies
+import instaloader
 
 
 
@@ -21,3 +22,7 @@ def download(URL) -> Path:
         raise RuntimeError(f"Errore download TikTok: {err}")
 
     return file_path
+
+
+def inloader(URL) -> Path:
+    ...
