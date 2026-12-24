@@ -1,12 +1,13 @@
 <div align="center">
 
-# 🎬 TikTok Downloader Bot
+# 🎬 Social Downloader Bot
 
-**Send a TikTok link. Get the video in your Telegram chat.**
+**Download TikTok videos and authorized Instagram content from Telegram.**
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Telegram](https://img.shields.io/badge/Telegram-Bot-26A5E4?logo=telegram&logoColor=white)
-![Downloader](https://img.shields.io/badge/Powered%20by-yt--dlp-222222)
+![yt-dlp](https://img.shields.io/badge/yt--dlp-Downloads-222222)
+![Instaloader](https://img.shields.io/badge/Instaloader-Instagram-E1306C)
 
 </div>
 
@@ -14,17 +15,20 @@
 
 ## ✨ Features
 
-- **Single downloads** — Send a video link with `/video`.
-- **Multiple downloads** — Submit two or more links with `/videomult`.
-- **Private access** — Only configured Telegram user IDs can use the bot.
-- **Automatic cleanup** — Temporary video files are removed after processing.
-- **Size checks** — Videos over 50 MB are not sent.
+- **TikTok videos** — Download one video or submit multiple links.
+- **Instagram content** — Download posts, profile pictures and information, highlights, or active stories available to the configured account.
+- **Session selection** — Use a default Netscape cookie file or select a named Instagram session.
+- **Private access** — Only configured Telegram IDs can use the bot. Instagram downloads are available in private chats only.
+- **Interactive menu** — Browse TikTok and Instagram guides with inline buttons using `/start` or `/help`.
+- **Consistent updates** — Clear status messages show download progress, warnings, and results.
+- **Image archives** — Instagram images are bundled into ZIP files, split into multiple archives when needed.
+- **Temporary storage** — Files are removed after the request finishes. Files over 50 MB are skipped.
 
 ## 🚀 Quick start
 
 ### 1. Install dependencies
 
-Use Python 3.10 or later. Open a terminal in the project directory and run
+Use Python 3.10 or later. From the project directory, run
 
 ```bash
 python -m venv .venv
@@ -42,59 +46,87 @@ Create a `.env` file in the project directory.
 TOKEN=your_telegram_bot_token
 ID_TELEGRAM=123456789
 COOKIES=
+INSTAGRAM_COOKIES=cookies.txt
 ```
 
 | Variable | Description |
 | --- | --- |
-| `TOKEN` | Token issued by Telegram for your bot. |
-| `ID_TELEGRAM` | Allowed user IDs, separated by commas if there are several. |
-| `COOKIES` | Optional path to a cookie file supported by `yt-dlp`. |
+| `TOKEN` | Telegram bot token. |
+| `ID_TELEGRAM` | Allowed Telegram IDs, separated by commas. |
+| `COOKIES` | Optional cookie file path for yt-dlp. |
+| `INSTAGRAM_COOKIES` | Default Instagram Netscape cookie file. Relative paths are resolved from the project directory. |
 
-### 3. Start the bot
+### 3. Add an Instagram session
+
+Place your own valid Netscape-format cookie file at `cookies.txt`, or set `INSTAGRAM_COOKIES` to its path. It must include Instagram cookies named `sessionid`, `csrftoken`, and `ds_user_id`.
+
+Each file represents one Instagram account. For additional accounts, place separate files in `sessions/`, for example `sessions/work.txt`. Select one by its filename without the extension when using the command.
+
+The bot checks the session with Instagram before downloading. Expired sessions must be replaced with a valid cookie file. Telegram login does not create an Instagram session.
+
+### 4. Start the bot
 
 ```bash
 python bot.py
 ```
 
-Open your bot in Telegram and send `/start` to see the instructions.
+Open the bot in Telegram and send `/start` or `/help` to open the interactive menu. Use the buttons to browse each platform's guide.
 
 ## 💬 Commands
 
 | Command | What it does |
 | --- | --- |
 | `/start` | Shows the welcome message. |
+| `/help` | Opens the interactive command guide. |
 | `/video URL` | Downloads and sends one video. |
 | `/videomult URL1 URL2` | Downloads multiple videos from space-separated links. |
+| `/instagram MODE USERNAME [SESSION]` | Downloads Instagram content using the default or named session. |
+
+### Instagram modes
+
+| Mode | Content |
+| --- | --- |
+| `allpost` | Available profile posts. |
+| `userprofile` | Profile picture and basic profile information in JSON. |
+| `highlights` | Available highlight covers and items. |
+| `stories` | Currently available stories. |
 
 ### Examples
 
 ```text
 /video https://www.tiktok.com/@creator/video/123456789
 /videomult https://example.com/video1 https://example.com/video2
+/instagram userprofile example_user
+/instagram stories example_user work
 ```
 
-The example URLs are placeholders. Replace them with video links you are authorized to download.
+Replace the example links and usernames with content you are authorized to download. The last example uses `sessions/work.txt`.
 
 ## 📁 Project structure
 
 ```text
 .
-├── bot.py             # Telegram commands and video delivery
-├── downloader.py      # Download logic using yt-dlp
-├── config.py          # Environment settings and temporary directory
-└── requirements.txt   # Python dependencies
+├── bot.py              # Telegram commands and file delivery
+├── downloader.py       # yt-dlp and Instaloader downloads
+├── config.py           # Environment settings and paths
+├── requirements.txt    # Python dependencies
+├── cookies.txt         # Default Instagram session (private)
+├── sessions/           # Optional named cookie files (private)
+└── temp/               # Temporary downloads
 ```
 
-Downloaded files are stored in `temp/` while the bot processes them.
+Instagram images are sent in ZIP archives as Telegram documents. Archives are split to stay within the 50 MB upload limit. Videos and profile JSON files are sent separately. An individual file over the limit is skipped. Large profiles may take time to download, and availability depends on the account's permissions and Instagram's request limits.
 
-## 🔒 Configuration tips
+Network timeouts for yt-dlp, Instaloader, and Telegram uploads are set to 600 seconds. These are network operation timeouts, so a complete download can take longer.
 
-- Keep `.env`, bot tokens, and cookie files private.
-- Use comma-separated IDs such as `123456789,987654321` to allow multiple users.
-- The bot applies a 50 MB limit to each video.
+If an Instagram post times out, the bot can continue with later posts and warn that the result may be incomplete. After repeated timeouts or other errors, it sends any media already downloaded and reports the reason when available.
+
+## 🔒 Protect your credentials
+
+Keep `.env`, cookie files, and `sessions/` private and out of Git. Session cookies can grant access to the associated account. Use only accounts you control and content you have permission to access.
 
 ---
 
 <div align="center">
-  <sub>Built with Python, python-telegram-bot, and yt-dlp.</sub>
+  <sub>Built with Python, python-telegram-bot, yt-dlp, and Instaloader.</sub>
 </div>

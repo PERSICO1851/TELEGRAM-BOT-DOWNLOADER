@@ -15,3 +15,7 @@ cookies = os.getenv("COOKIES")
 BASE_DIR = Path(__file__).resolve().parent
 TEMP_DIR = BASE_DIR/"temp"
 TEMP_DIR.mkdir(exist_ok=True)
+
+instagram_cookies = Path(os.getenv("INSTAGRAM_COOKIES") or "cookies.txt").expanduser()
+INSTAGRAM_COOKIES = BASE_DIR / instagram_cookies
+INSTAGRAM_SESSIONS_DIR = BASE_DIR / "sessions"

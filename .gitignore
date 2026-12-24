@@ -1,5 +1,7 @@
 *.env
 venv/
+.venv/
 temp/
 __pycache__/
 cookies.txt
+sessions/
