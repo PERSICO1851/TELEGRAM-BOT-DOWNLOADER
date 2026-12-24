@@ -28,6 +28,7 @@
 - **Temporary storage** — Files are removed after the request finishes. Files over 50 MB are skipped.
 - **Media cleanup** — Remove recorded media messages with a confirmation button.
 - **Instagram cooldown status** — See the bot's saved cooldown, which survives restarts.
+- **Stories and highlights compatibility** — Instaloader 4.16.x uses Instagram's current web queries for these modes.
 
 ## 🚀 Quick start
 
@@ -150,6 +151,8 @@ Network timeouts for yt-dlp, Instaloader, and Telegram uploads are set to 600 se
 If an Instagram post times out, the bot can continue with later posts and warn that the result may be incomplete. After repeated timeouts or other errors, it sends any media already downloaded and reports the reason when available.
 
 When Instagram reports a request restriction or rate limit, the bot pauses requests for that cookie file for 30 minutes. The pause is saved in `temp/instagram-pause.json` and survives a bot restart. Instagram may require a longer wait or account review; the local pause does not remove a restriction imposed by Instagram.
+
+For Instaloader 4.16.x, the bot backports the current stories and highlights GraphQL queries from [upstream PR #2801](https://github.com/instaloader/instaloader/pull/2801). The compatibility patch is skipped on Instaloader 4.17 and later.
 
 ## 🔒 Protect your credentials
 

@@ -18,6 +18,7 @@ from instaloader.exceptions import (
     PrivateProfileNotFollowedException, ProfileNotExistsException, TooManyRequestsException,
     QueryReturnedForbiddenException, QueryReturnedBadRequestException,
 )
+import instagram_compat  # Applies the tested 4.16.x stories/highlights query backport.
 
 
 
