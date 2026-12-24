@@ -26,6 +26,8 @@
 - **Consistent updates** — Clear status messages show download progress, warnings, and results.
 - **Image archives** — Instagram images are bundled into ZIP files, split into multiple archives when needed.
 - **Temporary storage** — Files are removed after the request finishes. Files over 50 MB are skipped.
+- **Media cleanup** — Remove recorded media messages with a confirmation button.
+- **Instagram cooldown status** — See the bot's saved cooldown, which survives restarts.
 
 ## 🚀 Quick start
 
@@ -73,7 +75,13 @@ The bot checks the session with Instagram before downloading. Expired sessions m
 python bot.py
 ```
 
-Open the bot in Telegram and send `/start` or `/help` to open the interactive menu. Use the buttons to browse each platform's guide.
+Open the bot in Telegram and send `/start` or `/help` to open the interactive menu. Use the buttons to browse each platform's guide, check the Instagram cooldown, or open media cleanup.
+
+### Bot profile status
+
+The bot updates its Telegram profile description and short description with its version and an Online label at startup. On a regular shutdown it attempts to change the label to Offline. Update `BOT_VERSION` in `bot.py` when releasing a new version.
+
+Telegram does not provide a live presence indicator for bots. An unexpected crash or network failure can leave the last description visible until the bot starts again.
 
 ## 💬 Commands
 
@@ -87,6 +95,14 @@ Open the bot in Telegram and send `/start` or `/help` to open the interactive me
 | `/tiktokcover URL` | Downloads the cover of a TikTok video. |
 | `/instagram MODE USERNAME [SESSION]` | Downloads Instagram content using the default or named session. |
 | `/highlightcover USERNAME [SESSION]` | Downloads only the covers of an Instagram profile's highlights. |
+| `/igstatus [SESSION]` | Shows the local cooldown for the default or named Instagram session. |
+| `/clearmedia` | Asks for confirmation, then removes recorded media from the current chat. |
+
+### Media cleanup
+
+`/clearmedia` removes media messages recorded while the bot is running, including files it sends and media it receives. Text messages are left alone. The bot stores only chat IDs, message IDs and dates in `temp/media-index.sqlite3`.
+
+Telegram generally allows deletion only within 48 hours. Bots cannot fetch the full chat history, so earlier unrecorded messages cannot be included. In groups, the bot must be an administrator with permission to delete messages, and the requester must be an allowed administrator. Group privacy settings can also limit which incoming media the bot sees.
 
 ### Instagram modes
 
@@ -117,6 +133,7 @@ Replace the example links and usernames with content you are authorized to downl
 .
 ├── bot.py              # Telegram commands and file delivery
 ├── downloader.py       # yt-dlp and Instaloader downloads
+├── media_cleanup.py    # Media message index for cleanup
 ├── config.py           # Environment settings and paths
 ├── requirements.txt    # Python dependencies
 ├── cookies.txt         # Default Instagram session (private)
@@ -132,7 +149,7 @@ Network timeouts for yt-dlp, Instaloader, and Telegram uploads are set to 600 se
 
 If an Instagram post times out, the bot can continue with later posts and warn that the result may be incomplete. After repeated timeouts or other errors, it sends any media already downloaded and reports the reason when available.
 
-When Instagram reports a request restriction or rate limit, the bot pauses requests for that cookie file for 30 minutes. This local pause lasts until the bot restarts. Instagram may require a longer wait or account review.
+When Instagram reports a request restriction or rate limit, the bot pauses requests for that cookie file for 30 minutes. The pause is saved in `temp/instagram-pause.json` and survives a bot restart. Instagram may require a longer wait or account review; the local pause does not remove a restriction imposed by Instagram.
 
 ## 🔒 Protect your credentials
 

@@ -93,8 +93,48 @@ def is_instagram_timeout(err: Exception) -> bool:
 
 
 INSTAGRAM_PAUSE_SECONDS = 30 * 60
+INSTAGRAM_PAUSE_FILE = TEMP_DIR / "instagram-pause.json"
 _instagram_pauses: dict[Path, float] = {}
 _instagram_pause_lock = threading.Lock()
+
+
+def _read_instagram_pauses() -> dict[str, float]:
+    try:
+        value = json.loads(INSTAGRAM_PAUSE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    if not isinstance(value, dict):
+        return {}
+    now = time.time()
+    return {
+        key: until for key, until in value.items()
+        if isinstance(key, str) and isinstance(until, (int, float)) and until > now
+    }
+
+
+def _write_instagram_pauses(pauses: dict[str, float]) -> None:
+    temporary = INSTAGRAM_PAUSE_FILE.with_suffix(".tmp")
+    try:
+        temporary.write_text(json.dumps(pauses), encoding="utf-8")
+        temporary.replace(INSTAGRAM_PAUSE_FILE)
+    except OSError:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def instagram_pause_remaining(session: str | None = None) -> int:
+    if session is not None and not re.fullmatch(r"[A-Za-z0-9_-]+", session):
+        raise ValueError("Invalid session name.")
+    cookie_file = INSTAGRAM_COOKIES if session is None else INSTAGRAM_SESSIONS_DIR / f"{session}.txt"
+    resolved = cookie_file.resolve()
+    with _instagram_pause_lock:
+        if resolved not in _instagram_pauses:
+            until = _read_instagram_pauses().get(str(resolved), 0)
+            if until:
+                _instagram_pauses[resolved] = time.monotonic() + (until - time.time())
+        return max(0, int(_instagram_pauses.get(resolved, 0) - time.monotonic() + 0.999))
 
 
 def is_instagram_pause(err: Exception) -> bool:
@@ -110,8 +150,10 @@ def is_instagram_pause(err: Exception) -> bool:
 
 
 def check_instagram_pause(cookie_file: Path) -> None:
-    with _instagram_pause_lock:
-        remaining = _instagram_pauses.get(cookie_file.resolve(), 0) - time.monotonic()
+    remaining = instagram_pause_remaining(
+        None if cookie_file.resolve() == INSTAGRAM_COOKIES.resolve()
+        else cookie_file.stem
+    )
     if remaining > 0:
         minutes = int((remaining + 59) // 60)
         raise RuntimeError(f"Local Instagram pause active. Try again in about {minutes} minutes.")
@@ -119,7 +161,12 @@ def check_instagram_pause(cookie_file: Path) -> None:
 
 def pause_instagram(cookie_file: Path) -> None:
     with _instagram_pause_lock:
-        _instagram_pauses[cookie_file.resolve()] = time.monotonic() + INSTAGRAM_PAUSE_SECONDS
+        resolved = cookie_file.resolve()
+        until = time.time() + INSTAGRAM_PAUSE_SECONDS
+        _instagram_pauses[resolved] = time.monotonic() + INSTAGRAM_PAUSE_SECONDS
+        pauses = _read_instagram_pauses()
+        pauses[str(resolved)] = until
+        _write_instagram_pauses(pauses)
 
 
 def instagram_error_message(err: Exception) -> str:

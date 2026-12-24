@@ -1,26 +1,174 @@
 from config import ALLOWED_ID,TOKEN,TEMP_DIR
 import asyncio
 import logging
+import secrets
+import sqlite3
 import tempfile
+import time
 from zipfile import ZIP_STORED, ZipFile
 from pathlib import Path
 from html import escape
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.error import Conflict, TelegramError, TimedOut
+from telegram.error import BadRequest, Conflict, RetryAfter, TelegramError, TimedOut
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
+    MessageHandler,
+    filters,
 )
-from downloader import download, download_tiktok_post, inloader, is_instagram_output
+from downloader import (
+    download, download_tiktok_post, inloader, instagram_pause_remaining, is_instagram_output,
+)
+from media_cleanup import forget_media, known_media, remember_media
 
 logger = logging.getLogger(__name__)
+BOT_VERSION = "1.1.0"
+
+
+async def set_profile_status(application: Application, online: bool) -> None:
+    status = "Online" if online else "Offline"
+    short = f"Social Downloader · v{BOT_VERSION} · {status}"
+    description = (
+        f"🎬 Social Downloader\n"
+        f"Version {BOT_VERSION} · {status}\n\n"
+        "Download TikTok videos, photo posts and covers, plus Instagram posts, "
+        "stories and highlight covers. Use /start to open the menu."
+    )
+    try:
+        await application.bot.set_my_short_description(
+            short_description=short, connect_timeout=5, read_timeout=10, write_timeout=10
+        )
+    except TelegramError:
+        logger.warning("Could not update the bot's short description.")
+    try:
+        await application.bot.set_my_description(
+            description=description, connect_timeout=5, read_timeout=10, write_timeout=10
+        )
+    except TelegramError:
+        logger.warning("Could not update the bot's description.")
+
+
+async def post_stop(application: Application) -> None:
+    if not application.bot_data.get("polling_conflict"):
+        await set_profile_status(application, False)
+
+
+def track_media(message) -> None:
+    try:
+        remember_media(message)
+    except sqlite3.Error:
+        logger.error("Could not record a media message for cleanup.")
+
+
+async def track_incoming_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.message:
+        track_media(update.message)
+
+
+async def can_clear_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    if not autho(update) or not update.effective_chat or not update.effective_user:
+        return False
+    chat = update.effective_chat
+    if chat.type == "private":
+        return True
+    if chat.type not in ("group", "supergroup"):
+        return False
+    try:
+        user = await context.bot.get_chat_member(chat.id, update.effective_user.id)
+        bot = await context.bot.get_chat_member(chat.id, context.bot.id)
+        return (
+            user.status in ("creator", "administrator")
+            and bot.status == "administrator"
+            and (chat.type == "group" or bool(getattr(bot, "can_delete_messages", False)))
+        )
+    except TelegramError:
+        return False
+
+
+async def clearmedia(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    chat = update.effective_chat
+    if message is None or chat is None:
+        return
+    if not await can_clear_media(update, context):
+        await notify(message, "🔒", "Access denied", "In groups, both you and the bot must be administrators.")
+        return
+    try:
+        ids = known_media(chat.id)
+    except sqlite3.Error:
+        await notify(message, "❌", "Cleanup unavailable", "The media index could not be read.")
+        return
+    if not ids:
+        await notify(message, "ℹ️", "No recorded media", "The bot has no recent media messages to remove in this chat.")
+        return
+    token = secrets.token_urlsafe(8)
+    context.user_data["media_cleanup"] = (chat.id, token, ids, time.monotonic() + 300)
+    await message.reply_text(
+        f"🧹 Remove {len(ids)} recorded media messages from this chat?\n"
+        "This cannot be undone. The confirmation expires in 5 minutes.",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("🗑 Delete media", callback_data=f"media-clean:confirm:{token}"),
+            InlineKeyboardButton("Cancel", callback_data=f"media-clean:cancel:{token}"),
+        ]]),
+    )
+
+
+async def confirm_clearmedia(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    chat = update.effective_chat
+    if not query or not chat:
+        return
+    pending = context.user_data.get("media_cleanup")
+    _, action, token = (query.data or "").split(":", 2)
+    if not pending or pending[0] != chat.id or pending[1] != token or pending[3] < time.monotonic():
+        await query.answer("Confirmation expired or belongs to another user.", show_alert=True)
+        return
+    if not await can_clear_media(update, context):
+        await query.answer("Access denied.", show_alert=True)
+        return
+    context.user_data.pop("media_cleanup", None)
+    await query.answer()
+    if action == "cancel":
+        await query.edit_message_text("Cleanup cancelled.")
+        return
+
+    await query.edit_message_text("🧹 Removing recorded media…")
+    deleted = missing = failed = 0
+    ids = pending[2]
+    for message_id in ids:
+        try:
+            await context.bot.delete_message(chat_id=chat.id, message_id=message_id)
+        except BadRequest as err:
+            if "not found" in str(err).lower():
+                missing += 1
+            else:
+                failed += 1
+                continue
+        except RetryAfter:
+            break
+        except TelegramError:
+            break
+        else:
+            deleted += 1
+        try:
+            forget_media(chat.id, message_id)
+        except sqlite3.Error:
+            logger.error("Could not update the media cleanup index.")
+        await asyncio.sleep(0.06)
+    remaining = len(ids) - deleted - missing - failed
+    await query.edit_message_text(
+        f"🧹 Cleanup finished. Deleted · {deleted}\n"
+        f"Already gone · {missing}\nCould not delete · {failed}\nNot processed · {remaining}"
+    )
+
 
 
 async def handle_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     if isinstance(context.error, Conflict):
         logger.error("Another bot instance is polling with this token. Stop the duplicate instance.")
+        context.application.bot_data["polling_conflict"] = True
         if context.application.running:
             context.application.stop_running()
         return
@@ -44,8 +192,11 @@ async def post_init(application: Application) -> None:
         BotCommand("tiktokpost", "Download a TikTok video or photo post"),
         BotCommand("tiktokcover", "Download a TikTok video cover"),
         BotCommand("instagram", "Download Instagram content"),
-        BotCommand("highlightcover", "Download Instagram highlight covers")
+        BotCommand("highlightcover", "Download Instagram highlight covers"),
+        BotCommand("igstatus", "Check the local Instagram cooldown"),
+        BotCommand("clearmedia", "Remove recorded media from this chat")
     ])
+    await set_profile_status(application, True)
 
 PANELS = {
     "home": (
@@ -54,7 +205,8 @@ PANELS = {
         "Your media workspace, right in Telegram.\n\n"
         "🎵 <b>TikTok</b> · Videos, photo posts and covers\n"
         "📷 <b>Instagram</b> · Posts, profiles, highlights and covers\n\n"
-        "Choose a section below to see how to get started."
+        "Choose a section below to see how to get started.\n\n"
+        "🧹 <code>/clearmedia</code> · Remove recorded media from this chat."
     ),
     "tiktok": (
         "🎵 <b>TikTok downloads</b>\n"
@@ -75,17 +227,39 @@ PANELS = {
         "• <code>highlights</code> · Highlight collections\n"
         "• <code>stories</code> · Active stories\n\n"
         "<b>Highlight covers only</b>\n<code>/highlightcover USERNAME [SESSION]</code>\n\n"
-        "Images are bundled into ZIP files. Optional sessions use a configured cookie file."
+        "Images are bundled into ZIP files. Optional sessions use a configured cookie file.\n\n"
+        "🛡 Instagram can temporarily pause automated requests. If that happens, wait before retrying.\n"
+        "Use <code>/igstatus</code> to check this bot's local cooldown."
+    ),
+    "cleanup": (
+        "🧹 <b>Media cleanup</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        "Remove media messages this bot has recorded in the current chat.\n\n"
+        "You will see the number of messages first and must confirm before anything is deleted.\n"
+        "In groups, you and the bot need administrator access. Telegram limits deletion to recent messages."
     ),
 }
 
 
 def panel_keyboard(panel: str) -> InlineKeyboardMarkup:
     if panel == "home":
-        return InlineKeyboardMarkup([[
-            InlineKeyboardButton("🎵 TikTok", callback_data="menu:tiktok"),
-            InlineKeyboardButton("📷 Instagram", callback_data="menu:instagram"),
-        ]])
+        return InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton("🎵 TikTok", callback_data="menu:tiktok"),
+                InlineKeyboardButton("📷 Instagram", callback_data="menu:instagram"),
+            ],
+            [InlineKeyboardButton("🧹 Clean media", callback_data="menu:cleanup")],
+        ])
+    if panel == "cleanup":
+        return InlineKeyboardMarkup([
+            [InlineKeyboardButton("🗑 Review media to remove", callback_data="action:clearmedia")],
+            [InlineKeyboardButton("‹ Main menu", callback_data="menu:home")],
+        ])
+    if panel == "instagram":
+        return InlineKeyboardMarkup([
+            [InlineKeyboardButton("🛡 Check local cooldown", callback_data="action:igstatus")],
+            [InlineKeyboardButton("‹ Main menu", callback_data="menu:home")],
+        ])
     return InlineKeyboardMarkup([[
         InlineKeyboardButton("‹ Main menu", callback_data="menu:home"),
     ]])
@@ -101,9 +275,10 @@ async def notify(message, icon: str, title: str, detail: str | None = None) -> N
 async def send_video_file(message, path: Path) -> bool:
     try:
         with path.open("rb") as video_file:
-            await message.reply_video(
+            sent = await message.reply_video(
                 video=video_file, connect_timeout=60, write_timeout=600, read_timeout=600
             )
+            track_media(sent)
         return True
     except TimedOut:
         await notify(message, "⚠️", "Upload timed out", "Check the chat before retrying. Telegram may have received the video.")
@@ -133,6 +308,20 @@ async def navigate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await query.edit_message_text(
         PANELS[panel], parse_mode="HTML", reply_markup=panel_keyboard(panel)
     )
+
+
+async def menu_action(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    if not query:
+        return
+    if not autho(update):
+        await query.answer("Access denied.")
+        return
+    await query.answer()
+    if query.data == "action:igstatus":
+        await igstatus(update, context)
+    else:
+        await clearmedia(update, context)
 
 
 async def video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -249,6 +438,35 @@ async def instagram(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await deliver_instagram(message, mode, username, session)
 
 
+async def igstatus(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not autho(update) or not update.effective_chat or update.effective_chat.type != "private":
+        return
+    message = update.effective_message
+    if message is None:
+        return
+    if len(context.args) > 1:
+        await notify(message, "⚠️", "Invalid command", "Use /igstatus [SESSION].")
+        return
+    session = context.args[0] if context.args else None
+    try:
+        remaining = instagram_pause_remaining(session)
+    except ValueError:
+        await notify(message, "⚠️", "Invalid session", "Session names may contain letters, numbers, _ and -.")
+        return
+    label = f"Session · {session}" if session else "Default session"
+    if remaining:
+        minutes = (remaining + 59) // 60
+        await notify(
+            message, "⏳", "Instagram cooldown active",
+            f"{label} · about {minutes} min remaining. The local timer does not show whether Instagram has lifted its restriction.",
+        )
+    else:
+        await notify(
+            message, "✅", "No local cooldown",
+            f"{label} · the bot has no saved pause. Instagram may still restrict requests.",
+        )
+
+
 async def highlightcover(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not autho(update) or not update.effective_chat or update.effective_chat.type != "private":
         return
@@ -283,10 +501,11 @@ async def deliver_instagram(message, mode: str, username: str, session: str | No
                     await notify(message, "⚠️", "File skipped", "The file exceeded the 50 MB limit.")
                     continue
                 with path.open("rb") as file:
-                    await message.reply_document(
+                    sent_message = await message.reply_document(
                         document=file, filename=path.name,
                         connect_timeout=60, write_timeout=600, read_timeout=600,
                     )
+                    track_media(sent_message)
                 sent += 1
             status = "Partial download sent" if warnings else "Instagram download complete"
             await notify(message, "✅", status, f"Files sent · {sent}")
@@ -321,10 +540,11 @@ async def tiktok_media(update: Update, context: ContextTypes.DEFAULT_TYPE, cover
                     await notify(message, "⚠️", "File skipped", "The file exceeded the 50 MB limit.")
                     continue
                 with path.open("rb") as file:
-                    await message.reply_document(
+                    sent_message = await message.reply_document(
                         document=file, filename=path.name,
                         connect_timeout=60, write_timeout=600, read_timeout=600,
                     )
+                    track_media(sent_message)
                 sent += 1
             await notify(message, "✅", "TikTok download complete", f"Files sent · {sent}")
     except (ValueError, RuntimeError, OSError) as err:
@@ -352,17 +572,29 @@ def main() -> None:
             .read_timeout(600)
             .media_write_timeout(600)
            .post_init(post_init)
+           .post_stop(post_stop)
            .build()
            )
     app.add_handler(CommandHandler("start",start))
     app.add_handler(CommandHandler("help",start))
-    app.add_handler(CallbackQueryHandler(navigate, pattern=r"^menu:(home|tiktok|instagram)$"))
+    app.add_handler(CallbackQueryHandler(navigate, pattern=r"^menu:(home|tiktok|instagram|cleanup)$"))
+    app.add_handler(CallbackQueryHandler(menu_action, pattern=r"^action:(clearmedia|igstatus)$"))
+    app.add_handler(CallbackQueryHandler(
+        confirm_clearmedia, pattern=r"^media-clean:(confirm|cancel):[A-Za-z0-9_-]+$"
+    ))
     app.add_handler(CommandHandler("video",video))
     app.add_handler(CommandHandler("videomult",videomult))
     app.add_handler(CommandHandler("tiktokpost",tiktokpost))
     app.add_handler(CommandHandler("tiktokcover",tiktokcover))
     app.add_handler(CommandHandler("instagram",instagram))
     app.add_handler(CommandHandler("highlightcover",highlightcover))
+    app.add_handler(CommandHandler("igstatus", igstatus))
+    app.add_handler(CommandHandler("clearmedia", clearmedia))
+    media_filter = (
+        filters.PHOTO | filters.VIDEO | filters.ANIMATION | filters.Document.ALL
+        | filters.AUDIO | filters.VOICE | filters.VIDEO_NOTE | filters.Sticker.ALL
+    )
+    app.add_handler(MessageHandler(media_filter, track_incoming_media), group=1)
     app.add_error_handler(handle_error)
     app.run_polling()
 
