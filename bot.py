@@ -19,7 +19,7 @@ from telegram.ext import (
     filters,
 )
 from downloader import (
-    download, download_tiktok_post, inloader, instagram_pause_remaining, is_instagram_output,
+    download, download_tiktok_post, inloader, is_instagram_output,
 )
 from media_cleanup import forget_media, known_media, remember_media
 
@@ -193,7 +193,6 @@ async def post_init(application: Application) -> None:
         BotCommand("tiktokcover", "Download a TikTok video cover"),
         BotCommand("instagram", "Download Instagram content"),
         BotCommand("highlightcover", "Download Instagram highlight covers"),
-        BotCommand("igstatus", "Check the local Instagram cooldown"),
         BotCommand("clearmedia", "Remove recorded media from this chat")
     ])
     await set_profile_status(application, True)
@@ -227,9 +226,7 @@ PANELS = {
         "• <code>highlights</code> · Highlight collections\n"
         "• <code>stories</code> · Active stories\n\n"
         "<b>Highlight covers only</b>\n<code>/highlightcover USERNAME [SESSION]</code>\n\n"
-        "Images are bundled into ZIP files. Optional sessions use a configured cookie file.\n\n"
-        "🛡 Instagram can temporarily pause automated requests. If that happens, wait before retrying.\n"
-        "Use <code>/igstatus</code> to check this bot's local cooldown."
+        "Images are bundled into ZIP files. Optional sessions use a configured cookie file."
     ),
     "cleanup": (
         "🧹 <b>Media cleanup</b>\n"
@@ -253,11 +250,6 @@ def panel_keyboard(panel: str) -> InlineKeyboardMarkup:
     if panel == "cleanup":
         return InlineKeyboardMarkup([
             [InlineKeyboardButton("🗑 Review media to remove", callback_data="action:clearmedia")],
-            [InlineKeyboardButton("‹ Main menu", callback_data="menu:home")],
-        ])
-    if panel == "instagram":
-        return InlineKeyboardMarkup([
-            [InlineKeyboardButton("🛡 Check local cooldown", callback_data="action:igstatus")],
             [InlineKeyboardButton("‹ Main menu", callback_data="menu:home")],
         ])
     return InlineKeyboardMarkup([[
@@ -318,10 +310,7 @@ async def menu_action(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await query.answer("Access denied.")
         return
     await query.answer()
-    if query.data == "action:igstatus":
-        await igstatus(update, context)
-    else:
-        await clearmedia(update, context)
+    await clearmedia(update, context)
 
 
 async def video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -438,35 +427,6 @@ async def instagram(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await deliver_instagram(message, mode, username, session)
 
 
-async def igstatus(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not autho(update) or not update.effective_chat or update.effective_chat.type != "private":
-        return
-    message = update.effective_message
-    if message is None:
-        return
-    if len(context.args) > 1:
-        await notify(message, "⚠️", "Invalid command", "Use /igstatus [SESSION].")
-        return
-    session = context.args[0] if context.args else None
-    try:
-        remaining = instagram_pause_remaining(session)
-    except ValueError:
-        await notify(message, "⚠️", "Invalid session", "Session names may contain letters, numbers, _ and -.")
-        return
-    label = f"Session · {session}" if session else "Default session"
-    if remaining:
-        minutes = (remaining + 59) // 60
-        await notify(
-            message, "⏳", "Instagram cooldown active",
-            f"{label} · about {minutes} min remaining. The local timer does not show whether Instagram has lifted its restriction.",
-        )
-    else:
-        await notify(
-            message, "✅", "No local cooldown",
-            f"{label} · the bot has no saved pause. Instagram may still restrict requests.",
-        )
-
-
 async def highlightcover(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not autho(update) or not update.effective_chat or update.effective_chat.type != "private":
         return
@@ -578,7 +538,7 @@ def main() -> None:
     app.add_handler(CommandHandler("start",start))
     app.add_handler(CommandHandler("help",start))
     app.add_handler(CallbackQueryHandler(navigate, pattern=r"^menu:(home|tiktok|instagram|cleanup)$"))
-    app.add_handler(CallbackQueryHandler(menu_action, pattern=r"^action:(clearmedia|igstatus)$"))
+    app.add_handler(CallbackQueryHandler(menu_action, pattern=r"^action:clearmedia$"))
     app.add_handler(CallbackQueryHandler(
         confirm_clearmedia, pattern=r"^media-clean:(confirm|cancel):[A-Za-z0-9_-]+$"
     ))
@@ -588,7 +548,6 @@ def main() -> None:
     app.add_handler(CommandHandler("tiktokcover",tiktokcover))
     app.add_handler(CommandHandler("instagram",instagram))
     app.add_handler(CommandHandler("highlightcover",highlightcover))
-    app.add_handler(CommandHandler("igstatus", igstatus))
     app.add_handler(CommandHandler("clearmedia", clearmedia))
     media_filter = (
         filters.PHOTO | filters.VIDEO | filters.ANIMATION | filters.Document.ALL
