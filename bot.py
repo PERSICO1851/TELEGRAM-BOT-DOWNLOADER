@@ -24,7 +24,9 @@ from downloader import (
 from media_cleanup import forget_media, known_media, remember_media
 
 logger = logging.getLogger(__name__)
-BOT_VERSION = "1.1.0"
+BOT_VERSION = "2.0.0"
+BOT_STARTED_AT: float | None = None
+ACTIVE_OPERATIONS: dict[str, str] = {}
 
 
 async def set_profile_status(application: Application, online: bool) -> None:
@@ -184,9 +186,12 @@ def autho(update : Update) -> bool:
     return False if not is_allowed else True
 
 async def post_init(application: Application) -> None:
+    global BOT_STARTED_AT
+    BOT_STARTED_AT = time.monotonic()
     await application.bot.set_my_commands([
         BotCommand("start", "Open the main menu"),
         BotCommand("help", "Browse commands and examples"),
+        BotCommand("status", "Show bot activity and uptime"),
         BotCommand("video", "Download one TikTok video"),
         BotCommand("videomult", "Download multiple TikTok videos"),
         BotCommand("tiktokpost", "Download a TikTok video or photo post"),
@@ -199,13 +204,13 @@ async def post_init(application: Application) -> None:
 
 PANELS = {
     "home": (
-        "🎬 <b>Social Downloader</b>\n"
+        f"🎬 <b>Social Downloader · v{BOT_VERSION}</b>\n"
         "━━━━━━━━━━━━━━━━━━\n\n"
-        "Your media workspace, right in Telegram.\n\n"
+        "🟢 <b>Bot online</b> · ready to download\n\n"
         "🎵 <b>TikTok</b> · Videos, photo posts and covers\n"
         "📷 <b>Instagram</b> · Posts, profiles, highlights and covers\n\n"
-        "Choose a section below to see how to get started.\n\n"
-        "🧹 <code>/clearmedia</code> · Remove recorded media from this chat."
+        "Pick a platform to get started.\n\n"
+        "Use <b>Live status</b> to see uptime and active downloads."
     ),
     "tiktok": (
         "🎵 <b>TikTok downloads</b>\n"
@@ -238,6 +243,36 @@ PANELS = {
 }
 
 
+def uptime_text() -> str:
+    if BOT_STARTED_AT is None:
+        return "Starting up"
+    seconds = max(0, int(time.monotonic() - BOT_STARTED_AT))
+    days, seconds = divmod(seconds, 86400)
+    hours, seconds = divmod(seconds, 3600)
+    minutes, _ = divmod(seconds, 60)
+    parts = []
+    if days:
+        parts.append(f"{days}d")
+    if hours or days:
+        parts.append(f"{hours}h")
+    parts.append(f"{minutes}m")
+    return " ".join(parts)
+
+
+def live_status_text() -> str:
+    if ACTIVE_OPERATIONS:
+        active = "\n".join(f"• {label}" for label in ACTIVE_OPERATIONS.values())
+    else:
+        active = "No downloads running"
+    return (
+        f"🟢 <b>Bot online · v{BOT_VERSION}</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        f"⏱ Uptime · {uptime_text()}\n"
+        f"📥 Active operations · {len(ACTIVE_OPERATIONS)}\n\n"
+        f"{active}"
+    )
+
+
 def panel_keyboard(panel: str) -> InlineKeyboardMarkup:
     if panel == "home":
         return InlineKeyboardMarkup([
@@ -245,11 +280,19 @@ def panel_keyboard(panel: str) -> InlineKeyboardMarkup:
                 InlineKeyboardButton("🎵 TikTok", callback_data="menu:tiktok"),
                 InlineKeyboardButton("📷 Instagram", callback_data="menu:instagram"),
             ],
-            [InlineKeyboardButton("🧹 Clean media", callback_data="menu:cleanup")],
+            [
+                InlineKeyboardButton("🟢 Live status", callback_data="menu:status"),
+                InlineKeyboardButton("🧹 Clean media", callback_data="menu:cleanup"),
+            ],
         ])
     if panel == "cleanup":
         return InlineKeyboardMarkup([
             [InlineKeyboardButton("🗑 Review media to remove", callback_data="action:clearmedia")],
+            [InlineKeyboardButton("‹ Main menu", callback_data="menu:home")],
+        ])
+    if panel == "status":
+        return InlineKeyboardMarkup([
+            [InlineKeyboardButton("🔄 Refresh status", callback_data="menu:status")],
             [InlineKeyboardButton("‹ Main menu", callback_data="menu:home")],
         ])
     return InlineKeyboardMarkup([[
@@ -292,19 +335,24 @@ async def update_progress(status_message, title: str, detail: str, completed: in
 
 async def run_with_progress(status_message, title: str, detail: str, completed: int, total: int,
                             operation):
-    await update_progress(status_message, title, detail, completed, total)
-    task = asyncio.ensure_future(operation)
-    frames = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
-    frame = 0
-    while not task.done():
-        try:
-            return await asyncio.wait_for(asyncio.shield(task), timeout=2)
-        except asyncio.TimeoutError:
-            await update_progress(
-                status_message, title, detail, completed, total, frames[frame % len(frames)]
-            )
-            frame += 1
-    return await task
+    operation_id = secrets.token_urlsafe(5)
+    ACTIVE_OPERATIONS[operation_id] = f"{title} · {detail}"
+    try:
+        await update_progress(status_message, title, detail, completed, total)
+        task = asyncio.ensure_future(operation)
+        frames = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+        frame = 0
+        while not task.done():
+            try:
+                return await asyncio.wait_for(asyncio.shield(task), timeout=2)
+            except asyncio.TimeoutError:
+                await update_progress(
+                    status_message, title, detail, completed, total, frames[frame % len(frames)]
+                )
+                frame += 1
+        return await task
+    finally:
+        ACTIVE_OPERATIONS.pop(operation_id, None)
 
 
 async def send_video_file(message, path: Path) -> bool:
@@ -338,18 +386,29 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
 
 
+async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not autho(update):
+        return
+    message = update.effective_message
+    if message is not None:
+        await message.reply_text(
+            live_status_text(), parse_mode="HTML", reply_markup=panel_keyboard("status")
+        )
+
+
 async def navigate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     if not autho(update):
         await query.answer("Access denied.")
         return
     panel = (query.data or "").removeprefix("menu:")
-    if panel not in PANELS:
+    if panel != "status" and panel not in PANELS:
         await query.answer()
         return
     await query.answer()
     await query.edit_message_text(
-        PANELS[panel], parse_mode="HTML", reply_markup=panel_keyboard(panel)
+        live_status_text() if panel == "status" else PANELS[panel],
+        parse_mode="HTML", reply_markup=panel_keyboard(panel)
     )
 
 
@@ -733,7 +792,8 @@ def main() -> None:
            )
     app.add_handler(CommandHandler("start",start))
     app.add_handler(CommandHandler("help",start))
-    app.add_handler(CallbackQueryHandler(navigate, pattern=r"^menu:(home|tiktok|instagram|cleanup)$"))
+    app.add_handler(CommandHandler("status", status))
+    app.add_handler(CallbackQueryHandler(navigate, pattern=r"^menu:(home|tiktok|instagram|cleanup|status)$"))
     app.add_handler(CallbackQueryHandler(menu_action, pattern=r"^action:clearmedia$"))
     app.add_handler(CallbackQueryHandler(
         confirm_clearmedia, pattern=r"^media-clean:(confirm|cancel):[A-Za-z0-9_-]+$"

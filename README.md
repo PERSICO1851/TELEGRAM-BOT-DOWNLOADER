@@ -1,8 +1,10 @@
 <div align="center">
 
-# 🎬 Social Downloader Bot
+# 🎬 Social Downloader Bot · v2.0
 
 **Download TikTok videos and authorized Instagram content from Telegram.**
+
+See the [2.0.0 changelog](CHANGELOG.md) for this release's updates.
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Telegram](https://img.shields.io/badge/Telegram-Bot-26A5E4?logo=telegram&logoColor=white)
@@ -23,8 +25,8 @@
 - **Session selection** — Use a default Netscape cookie file or select a named Instagram session.
 - **Private access** — Only configured Telegram IDs can use the bot. Instagram downloads are available in private chats only.
 - **Interactive menu** — Browse TikTok and Instagram guides with inline buttons using `/start` or `/help`.
-- **Consistent updates** — Clear status messages show download progress, warnings, and results.
-- **Live status cards** — Every download updates one progress bar through fetching, packaging, and sending.
+- **Live status cards** — Every download updates one animated card through fetching, packaging, and sending.
+- **Activity dashboard** — `/status` shows whether the bot is online, its uptime, and active operations.
 - **Instagram archives** — Photos and videos are bundled into numbered ZIP files under Telegram's upload limit.
 - **Temporary storage** — Files are removed after the request finishes. Files over 50 MB are skipped.
 - **Media cleanup** — Remove recorded media messages with a confirmation button.
@@ -90,6 +92,7 @@ Telegram does not provide a live presence indicator for bots. An unexpected cras
 | --- | --- |
 | `/start` | Shows the welcome message. |
 | `/help` | Opens the interactive command guide. |
+| `/status` | Shows uptime and current download activity. |
 | `/video URL` | Downloads and sends one video. |
 | `/videomult URL1 URL2` | Downloads multiple videos from space-separated links. |
 | `/tiktokpost URL` | Downloads one TikTok video or photo post. Photo slides are bundled into ZIP files. |
