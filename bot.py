@@ -370,7 +370,7 @@ async def videomult(update: Update,context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 
-MAX_UPLOAD_SIZE = 50 * 1024 * 1024
+MAX_UPLOAD_SIZE = 49_000_000
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"}
 
 
@@ -409,6 +409,54 @@ def archive_images(files: list[Path], folder: Path) -> list[Path]:
             estimated_size += entry_size
     if batch:
         save_batch()
+    return outputs + other_files
+
+
+def archive_instagram_media(files: list[Path], folder: Path) -> list[Path]:
+    media_extensions = IMAGE_EXTENSIONS | {".mp4", ".webm"}
+    media_files = [path for path in files if path.suffix.lower() in media_extensions]
+    other_files = [path for path in files if path.suffix.lower() not in media_extensions]
+    outputs: list[Path] = []
+    batch: list[Path] = []
+    estimated_size = 22
+    archive_number = 1
+    archive_target = MAX_UPLOAD_SIZE - 64 * 1024
+
+    def save_batch(items: list[Path]) -> None:
+        nonlocal archive_number
+        archive = folder / f"instagram-{archive_number:03d}.zip"
+        archive_number += 1
+        with ZipFile(archive, "w", compression=ZIP_STORED) as zip_file:
+            for path in items:
+                zip_file.write(path, arcname=str(path.relative_to(folder)))
+        if archive.stat().st_size <= MAX_UPLOAD_SIZE:
+            outputs.append(archive)
+        else:
+            archive.unlink()
+            if len(items) == 1:
+                outputs.extend(items)
+            else:
+                midpoint = len(items) // 2
+                save_batch(items[:midpoint])
+                save_batch(items[midpoint:])
+
+    for path in media_files:
+        entry_size = path.stat().st_size + 128 + 2 * len(str(path.relative_to(folder)).encode("utf-8"))
+        if batch and estimated_size + entry_size > archive_target:
+            save_batch(batch)
+            batch = []
+            estimated_size = 22
+        if entry_size + 22 > archive_target:
+            if batch:
+                save_batch(batch)
+                batch = []
+                estimated_size = 22
+            outputs.append(path)
+        else:
+            batch.append(path)
+            estimated_size += entry_size
+    if batch:
+        save_batch(batch)
     return outputs + other_files
 
 
@@ -454,21 +502,35 @@ async def deliver_instagram(message, mode: str, username: str, session: str | No
             if not files:
                 await notify(message, "ℹ️", "No content found", "There are no available files to send.")
                 return
-            files = await asyncio.to_thread(archive_images, files, folder)
-            sent = 0
+            files = await asyncio.to_thread(archive_instagram_media, files, folder)
+            sent = failed = skipped = 0
             for path in files:
                 if path.stat().st_size > MAX_UPLOAD_SIZE:
-                    await notify(message, "⚠️", "File skipped", "The file exceeded the 50 MB limit.")
+                    skipped += 1
                     continue
-                with path.open("rb") as file:
-                    sent_message = await message.reply_document(
-                        document=file, filename=path.name,
-                        connect_timeout=60, write_timeout=600, read_timeout=600,
-                    )
+                try:
+                    with path.open("rb") as file:
+                        sent_message = await message.reply_document(
+                            document=file, filename=path.name,
+                            connect_timeout=60, write_timeout=600, read_timeout=600,
+                        )
                     track_media(sent_message)
-                sent += 1
-            status = "Partial download sent" if warnings else "Instagram download complete"
-            await notify(message, "✅", status, f"Files sent · {sent}")
+                    sent += 1
+                except (TimedOut, TelegramError, OSError):
+                    failed += 1
+            if failed and not sent:
+                status = "Telegram upload failed"
+                icon = "❌"
+            elif failed or skipped or warnings:
+                status = "Instagram download partial"
+                icon = "⚠️"
+            else:
+                status = "Instagram download complete"
+                icon = "✅"
+            await notify(
+                message, icon, status,
+                f"Files sent · {sent}\nUpload failures · {failed}\nOver size limit · {skipped}",
+            )
     except (ValueError, RuntimeError, OSError) as err:
         await notify(message, "❌", "Instagram download failed", str(err))
     except TimedOut:

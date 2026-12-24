@@ -24,7 +24,7 @@
 - **Private access** — Only configured Telegram IDs can use the bot. Instagram downloads are available in private chats only.
 - **Interactive menu** — Browse TikTok and Instagram guides with inline buttons using `/start` or `/help`.
 - **Consistent updates** — Clear status messages show download progress, warnings, and results.
-- **Image archives** — Instagram images are bundled into ZIP files, split into multiple archives when needed.
+- **Instagram archives** — Photos and videos are bundled into numbered ZIP files under Telegram's upload limit.
 - **Temporary storage** — Files are removed after the request finishes. Files over 50 MB are skipped.
 - **Media cleanup** — Remove recorded media messages with a confirmation button.
 - **Stories and highlights compatibility** — Instaloader 4.16.x uses Instagram's current web queries for these modes.
@@ -140,7 +140,7 @@ Replace the example links and usernames with content you are authorized to downl
 └── temp/               # Temporary downloads
 ```
 
-Instagram images are sent in ZIP archives as Telegram documents. Archives are split to stay within the 50 MB upload limit. Videos and profile JSON files are sent separately. An individual file over the limit is skipped. Large profiles may take time to download, and availability depends on the account's permissions and Instagram's request limits.
+Instagram photos and videos are sent in numbered ZIP archives as Telegram documents. Large profiles are split across archives kept below Telegram's upload limit. Profile JSON files are sent separately. A single media file that cannot fit in one upload is skipped. Upload failures are reported without stopping later archives from being sent.
 
 The TikTok post and cover commands use `gallery-dl` and accept links to a single post, including TikTok short links. These commands and `/highlightcover` run in private chats. TikTok video covers may be unavailable for some posts. Highlight covers use the same Instagram session configuration as other Instagram downloads.
 
