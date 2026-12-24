@@ -7,6 +7,7 @@
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Telegram](https://img.shields.io/badge/Telegram-Bot-26A5E4?logo=telegram&logoColor=white)
 ![yt-dlp](https://img.shields.io/badge/yt--dlp-Downloads-222222)
+![gallery-dl](https://img.shields.io/badge/gallery--dl-Photo%20posts-6D5DFB)
 ![Instaloader](https://img.shields.io/badge/Instaloader-Instagram-E1306C)
 
 </div>
@@ -16,7 +17,9 @@
 ## ✨ Features
 
 - **TikTok videos** — Download one video or submit multiple links.
+- **TikTok posts and covers** — Save a video or photo post, or the cover of a video.
 - **Instagram content** — Download posts, profile pictures and information, highlights, or active stories available to the configured account.
+- **Highlight covers** — Download only the cover images from available Instagram highlights.
 - **Session selection** — Use a default Netscape cookie file or select a named Instagram session.
 - **Private access** — Only configured Telegram IDs can use the bot. Instagram downloads are available in private chats only.
 - **Interactive menu** — Browse TikTok and Instagram guides with inline buttons using `/start` or `/help`.
@@ -80,7 +83,10 @@ Open the bot in Telegram and send `/start` or `/help` to open the interactive me
 | `/help` | Opens the interactive command guide. |
 | `/video URL` | Downloads and sends one video. |
 | `/videomult URL1 URL2` | Downloads multiple videos from space-separated links. |
+| `/tiktokpost URL` | Downloads one TikTok video or photo post. Photo slides are bundled into ZIP files. |
+| `/tiktokcover URL` | Downloads the cover of a TikTok video. |
 | `/instagram MODE USERNAME [SESSION]` | Downloads Instagram content using the default or named session. |
+| `/highlightcover USERNAME [SESSION]` | Downloads only the covers of an Instagram profile's highlights. |
 
 ### Instagram modes
 
@@ -96,7 +102,10 @@ Open the bot in Telegram and send `/start` or `/help` to open the interactive me
 ```text
 /video https://www.tiktok.com/@creator/video/123456789
 /videomult https://example.com/video1 https://example.com/video2
+/tiktokpost https://www.tiktok.com/@creator/photo/123456789
+/tiktokcover https://www.tiktok.com/@creator/video/123456789
 /instagram userprofile example_user
+/highlightcover example_user
 /instagram stories example_user work
 ```
 
@@ -117,9 +126,13 @@ Replace the example links and usernames with content you are authorized to downl
 
 Instagram images are sent in ZIP archives as Telegram documents. Archives are split to stay within the 50 MB upload limit. Videos and profile JSON files are sent separately. An individual file over the limit is skipped. Large profiles may take time to download, and availability depends on the account's permissions and Instagram's request limits.
 
+The TikTok post and cover commands use `gallery-dl` and accept links to a single post, including TikTok short links. These commands and `/highlightcover` run in private chats. TikTok video covers may be unavailable for some posts. Highlight covers use the same Instagram session configuration as other Instagram downloads.
+
 Network timeouts for yt-dlp, Instaloader, and Telegram uploads are set to 600 seconds. These are network operation timeouts, so a complete download can take longer.
 
 If an Instagram post times out, the bot can continue with later posts and warn that the result may be incomplete. After repeated timeouts or other errors, it sends any media already downloaded and reports the reason when available.
+
+When Instagram reports a request restriction or rate limit, the bot pauses requests for that cookie file for 30 minutes. This local pause lasts until the bot restarts. Instagram may require a longer wait or account review.
 
 ## 🔒 Protect your credentials
 
@@ -128,5 +141,5 @@ Keep `.env`, cookie files, and `sessions/` private and out of Git. Session cooki
 ---
 
 <div align="center">
-  <sub>Built with Python, python-telegram-bot, yt-dlp, and Instaloader.</sub>
+  <sub>Built with Python, python-telegram-bot, yt-dlp, gallery-dl, and Instaloader.</sub>
 </div>

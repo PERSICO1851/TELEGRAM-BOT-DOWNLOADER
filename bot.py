@@ -1,18 +1,31 @@
 from config import ALLOWED_ID,TOKEN,TEMP_DIR
 import asyncio
+import logging
 import tempfile
 from zipfile import ZIP_STORED, ZipFile
 from pathlib import Path
 from html import escape
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.error import TelegramError
+from telegram.error import Conflict, TelegramError, TimedOut
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
 )
-from downloader import download, inloader, is_instagram_output
+from downloader import download, download_tiktok_post, inloader, is_instagram_output
+
+logger = logging.getLogger(__name__)
+
+
+async def handle_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if isinstance(context.error, Conflict):
+        logger.error("Another bot instance is polling with this token. Stop the duplicate instance.")
+        if context.application.running:
+            context.application.stop_running()
+        return
+    logger.error("Telegram bot error: %s", type(context.error).__name__)
+
 
 # Function that verifies if USER.ID is the same as ALLOWED one
 def autho(update : Update) -> bool:
@@ -28,7 +41,10 @@ async def post_init(application: Application) -> None:
         BotCommand("help", "Browse commands and examples"),
         BotCommand("video", "Download one TikTok video"),
         BotCommand("videomult", "Download multiple TikTok videos"),
-        BotCommand("instagram", "Download Instagram content")
+        BotCommand("tiktokpost", "Download a TikTok video or photo post"),
+        BotCommand("tiktokcover", "Download a TikTok video cover"),
+        BotCommand("instagram", "Download Instagram content"),
+        BotCommand("highlightcover", "Download Instagram highlight covers")
     ])
 
 PANELS = {
@@ -36,8 +52,8 @@ PANELS = {
         "🎬 <b>Social Downloader</b>\n"
         "━━━━━━━━━━━━━━━━━━\n\n"
         "Your media workspace, right in Telegram.\n\n"
-        "🎵 <b>TikTok</b> · Single and multiple videos\n"
-        "📷 <b>Instagram</b> · Posts, profiles, highlights and stories\n\n"
+        "🎵 <b>TikTok</b> · Videos, photo posts and covers\n"
+        "📷 <b>Instagram</b> · Posts, profiles, highlights and covers\n\n"
         "Choose a section below to see how to get started."
     ),
     "tiktok": (
@@ -45,6 +61,8 @@ PANELS = {
         "━━━━━━━━━━━━━━━━━━\n\n"
         "<b>One video</b>\n<code>/video URL</code>\n\n"
         "<b>Multiple videos</b>\n<code>/videomult URL1 URL2</code>\n\n"
+        "<b>Video or photo post</b>\n<code>/tiktokpost URL</code>\n\n"
+        "<b>Video cover</b>\n<code>/tiktokcover URL</code>\n\n"
         "Paste full or short TikTok links. Files over 50 MB cannot be sent."
     ),
     "instagram": (
@@ -56,6 +74,7 @@ PANELS = {
         "• <code>userprofile</code> · Picture and profile details\n"
         "• <code>highlights</code> · Highlight collections\n"
         "• <code>stories</code> · Active stories\n\n"
+        "<b>Highlight covers only</b>\n<code>/highlightcover USERNAME [SESSION]</code>\n\n"
         "Images are bundled into ZIP files. Optional sessions use a configured cookie file."
     ),
 }
@@ -77,6 +96,20 @@ async def notify(message, icon: str, title: str, detail: str | None = None) -> N
     if detail:
         text += f"\n{escape(detail)}"
     await message.reply_text(text, parse_mode="HTML")
+
+
+async def send_video_file(message, path: Path) -> bool:
+    try:
+        with path.open("rb") as video_file:
+            await message.reply_video(
+                video=video_file, connect_timeout=60, write_timeout=600, read_timeout=600
+            )
+        return True
+    except TimedOut:
+        await notify(message, "⚠️", "Upload timed out", "Check the chat before retrying. Telegram may have received the video.")
+    except TelegramError:
+        await notify(message, "❌", "Upload failed", "Telegram could not send the video.")
+    return False
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -114,10 +147,8 @@ async def video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             path_video = await asyncio.to_thread(download, URL[1])
             if path_video.stat().st_size > MAX_SIZE:
                 await notify(update.message, "⚠️", "File too large", "The video exceeds the 50 MB limit.")
-            else:
-                with path_video.open("rb") as video_file:
-                    await update.message.reply_video(path_video)
-                    await notify(update.message, "✅", "Download complete", URL[1])
+            elif await send_video_file(update.message, path_video):
+                await notify(update.message, "✅", "Download complete", URL[1])
         except RuntimeError as err:
             await notify(update.message, "❌", "Download failed", "Check the link and try again.")
             return
@@ -147,10 +178,8 @@ async def videomult(update: Update,context: ContextTypes.DEFAULT_TYPE) -> None:
                     MAX_SIZE = 50 * 1024 * 1024
                     if path_video.stat().st_size > MAX_SIZE:
                         await notify(update.message, "⚠️", f"Video {counter} · File too large", "The file exceeds the 50 MB limit.")
-                    else:
-                        with path_video.open("rb") as video_file:
-                            await update.message.reply_video(video_file)
-                            await notify(update.message, "✅", f"Video {counter} · Download complete", url)
+                    elif await send_video_file(update.message, path_video):
+                        await notify(update.message, "✅", f"Video {counter} · Download complete", url)
                 except RuntimeError as err:
                     await notify(update.message, "❌", f"Video {counter} · Download failed", "Check the link and try again.")
                     continue
@@ -217,6 +246,25 @@ async def instagram(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     mode, username = args[:2]
     session = args[2] if len(args) == 3 else None
+    await deliver_instagram(message, mode, username, session)
+
+
+async def highlightcover(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not autho(update) or not update.effective_chat or update.effective_chat.type != "private":
+        return
+    message = update.effective_message
+    if message is None:
+        return
+    if len(context.args) not in (1, 2):
+        await notify(message, "⚠️", "Missing username", "Use /highlightcover USERNAME [SESSION].")
+        return
+    await deliver_instagram(
+        message, "highlightcovers", context.args[0],
+        context.args[1] if len(context.args) == 2 else None,
+    )
+
+
+async def deliver_instagram(message, mode: str, username: str, session: str | None) -> None:
     await notify(message, "⏳", "Instagram download started", f"{mode} · @{username}")
     try:
         with tempfile.TemporaryDirectory(prefix="instagram-", dir=TEMP_DIR) as temp:
@@ -235,14 +283,64 @@ async def instagram(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                     await notify(message, "⚠️", "File skipped", "The file exceeded the 50 MB limit.")
                     continue
                 with path.open("rb") as file:
-                    await message.reply_document(document=file, filename=path.name)
+                    await message.reply_document(
+                        document=file, filename=path.name,
+                        connect_timeout=60, write_timeout=600, read_timeout=600,
+                    )
                 sent += 1
             status = "Partial download sent" if warnings else "Instagram download complete"
             await notify(message, "✅", status, f"Files sent · {sent}")
     except (ValueError, RuntimeError, OSError) as err:
         await notify(message, "❌", "Instagram download failed", str(err))
+    except TimedOut:
+        await notify(message, "⚠️", "Upload timed out", "Check the chat before retrying. Telegram may have received the file.")
     except TelegramError:
         await notify(message, "❌", "Upload failed", "Telegram could not send the downloaded files.")
+
+
+async def tiktok_media(update: Update, context: ContextTypes.DEFAULT_TYPE, cover_only: bool) -> None:
+    if not autho(update) or not update.effective_chat or update.effective_chat.type != "private":
+        return
+    message = update.effective_message
+    if message is None:
+        return
+    command = "/tiktokcover" if cover_only else "/tiktokpost"
+    if len(context.args) != 1:
+        await notify(message, "⚠️", "Missing link", f"Use {command} URL.")
+        return
+    await notify(message, "⏳", "TikTok cover started" if cover_only else "TikTok post started")
+    try:
+        with tempfile.TemporaryDirectory(prefix="tiktok-", dir=TEMP_DIR) as temp:
+            folder = Path(temp)
+            files = await asyncio.to_thread(download_tiktok_post, context.args[0], folder, cover_only)
+            if not cover_only:
+                files = await asyncio.to_thread(archive_images, files, folder)
+            sent = 0
+            for path in files:
+                if path.stat().st_size > MAX_UPLOAD_SIZE:
+                    await notify(message, "⚠️", "File skipped", "The file exceeded the 50 MB limit.")
+                    continue
+                with path.open("rb") as file:
+                    await message.reply_document(
+                        document=file, filename=path.name,
+                        connect_timeout=60, write_timeout=600, read_timeout=600,
+                    )
+                sent += 1
+            await notify(message, "✅", "TikTok download complete", f"Files sent · {sent}")
+    except (ValueError, RuntimeError, OSError) as err:
+        await notify(message, "❌", "TikTok download failed", str(err))
+    except TimedOut:
+        await notify(message, "⚠️", "Upload timed out", "Check the chat before retrying. Telegram may have received the file.")
+    except TelegramError:
+        await notify(message, "❌", "Upload failed", "Telegram could not send the downloaded files.")
+
+
+async def tiktokpost(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await tiktok_media(update, context, False)
+
+
+async def tiktokcover(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await tiktok_media(update, context, True)
 
 
 def main() -> None:
@@ -261,7 +359,11 @@ def main() -> None:
     app.add_handler(CallbackQueryHandler(navigate, pattern=r"^menu:(home|tiktok|instagram)$"))
     app.add_handler(CommandHandler("video",video))
     app.add_handler(CommandHandler("videomult",videomult))
+    app.add_handler(CommandHandler("tiktokpost",tiktokpost))
+    app.add_handler(CommandHandler("tiktokcover",tiktokcover))
     app.add_handler(CommandHandler("instagram",instagram))
+    app.add_handler(CommandHandler("highlightcover",highlightcover))
+    app.add_error_handler(handle_error)
     app.run_polling()
 
 

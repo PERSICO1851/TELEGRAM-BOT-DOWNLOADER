@@ -3,13 +3,18 @@ from http.cookiejar import MozillaCookieJar, LoadError
 import json
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
+import threading
+import time
+from urllib.parse import urlsplit
 import yt_dlp
 from yt_dlp.utils import DownloadError
 from config import TEMP_DIR,cookies,INSTAGRAM_COOKIES,INSTAGRAM_SESSIONS_DIR
 import instaloader
 from instaloader.exceptions import (
-    AbortDownloadException, InstaloaderException, LoginRequiredException,
+    AbortDownloadException, BadResponseException, InstaloaderException, LoginRequiredException,
     PrivateProfileNotFollowedException, ProfileNotExistsException, TooManyRequestsException,
     QueryReturnedForbiddenException, QueryReturnedBadRequestException,
 )
@@ -35,13 +40,94 @@ def download(URL) -> Path:
     return file_path
 
 
+def download_tiktok_post(url: str, destination: Path, cover_only: bool = False) -> list[Path]:
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or parsed.username or parsed.password or not (
+        host == "tiktok.com" or host.endswith(".tiktok.com")
+    ):
+        raise ValueError("Use an HTTPS TikTok post link.")
+    if not (
+        host in {"vm.tiktok.com", "vt.tiktok.com"}
+        or re.search(r"/(?:video|photo)/\d+", parsed.path)
+        or parsed.path.startswith("/t/")
+    ):
+        raise ValueError("Use a link to a single TikTok video or photo post.")
+
+    destination.mkdir(parents=True, exist_ok=True)
+    options = [
+        sys.executable, "-m", "gallery_dl", "--config-ignore", "--no-input",
+        "--no-colors", "--quiet", "--directory", str(destination),
+        "-o", "extractor.tiktok.audio=false",
+        "-o", "extractor.tiktok.subtitles=false",
+        "-o", f"extractor.tiktok.covers={'true' if cover_only else 'false'}",
+        "-o", f"extractor.tiktok.photos={'false' if cover_only else 'true'}",
+        "-o", f"extractor.tiktok.videos={'false' if cover_only else 'true'}",
+    ]
+    if cookies:
+        cookie_path = Path(cookies).expanduser()
+        if not cookie_path.is_file():
+            raise RuntimeError("The configured TikTok cookie file could not be found.")
+        options.extend(["--cookies", str(cookie_path.resolve())])
+    try:
+        result = subprocess.run(
+            [*options, "--", url], capture_output=True, text=True, timeout=1800, check=False
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("TikTok download timed out.") from None
+    files = sorted(
+        path for path in destination.rglob("*")
+        if path.is_file() and path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp", ".avif", ".mp4", ".webm"}
+    )
+    if result.returncode or not files:
+        raise RuntimeError(
+            "No video cover was available." if cover_only
+            else "TikTok could not provide this post. Check the link and access permissions."
+        )
+    return files
+
+
 def is_instagram_timeout(err: Exception) -> bool:
     detail = str(err).lower()
     return isinstance(err, TimeoutError) or "timed out" in detail or "timeout" in detail
 
 
+INSTAGRAM_PAUSE_SECONDS = 30 * 60
+_instagram_pauses: dict[Path, float] = {}
+_instagram_pause_lock = threading.Lock()
+
+
+def is_instagram_pause(err: Exception) -> bool:
+    detail = str(err).lower()
+    return (
+        isinstance(err, TooManyRequestsException)
+        or "feedback_required" in detail
+        or "checkpoint_required" in detail
+        or "challenge_required" in detail
+        or "try again later" in detail
+        or re.search(r"\b429\b", detail) is not None
+    )
+
+
+def check_instagram_pause(cookie_file: Path) -> None:
+    with _instagram_pause_lock:
+        remaining = _instagram_pauses.get(cookie_file.resolve(), 0) - time.monotonic()
+    if remaining > 0:
+        minutes = int((remaining + 59) // 60)
+        raise RuntimeError(f"Local Instagram pause active. Try again in about {minutes} minutes.")
+
+
+def pause_instagram(cookie_file: Path) -> None:
+    with _instagram_pause_lock:
+        _instagram_pauses[cookie_file.resolve()] = time.monotonic() + INSTAGRAM_PAUSE_SECONDS
+
+
 def instagram_error_message(err: Exception) -> str:
     detail = str(err).lower()
+    if "checkpoint_required" in detail or "challenge_required" in detail:
+        return "Instagram requires account verification. Open Instagram and review the account before retrying."
+    if "feedback_required" in detail or "try again later" in detail:
+        return "Instagram requested a pause. Wait before retrying."
     if isinstance(err, TooManyRequestsException) or "429" in detail or "too many requests" in detail:
         return "Instagram rate limit reached. Wait before retrying."
     if is_instagram_timeout(err):
@@ -59,7 +145,9 @@ def instagram_error_message(err: Exception) -> str:
     if "404" in detail:
         return "Instagram returned HTTP 404 for this content or endpoint."
     if isinstance(err, QueryReturnedBadRequestException) or re.search(r"\b400\b", detail):
-        return "Instagram rejected the request (HTTP 400). The endpoint may have changed."
+        return "Instagram rejected the request (HTTP 400). The request may be invalid or restricted."
+    if isinstance(err, BadResponseException):
+        return "Instagram returned an unexpected response. Check the Instaloader version and retry later."
     if any(code in detail for code in ("500", "502", "503", "504")):
         return "Instagram returned a server error. Try again later."
     if isinstance(err, PermissionError):
@@ -78,7 +166,7 @@ def is_instagram_output(path: Path) -> bool:
 
 def inloader(profile: str, mode: str, destination: Path | None = None,
              session: str | None = None, warnings: list[str] | None = None) -> Path:
-    if mode not in {"allpost", "userprofile", "highlights", "stories"}:
+    if mode not in {"allpost", "userprofile", "highlights", "highlightcovers", "stories"}:
         raise ValueError("Invalid Instagram mode.")
     profile = profile.removeprefix("@")
     if not re.fullmatch(r"[A-Za-z0-9._]{1,30}", profile) or profile in {".", ".."}:
@@ -87,6 +175,7 @@ def inloader(profile: str, mode: str, destination: Path | None = None,
         raise ValueError("Invalid session name.")
 
     cookie_file = INSTAGRAM_COOKIES if session is None else INSTAGRAM_SESSIONS_DIR / f"{session}.txt"
+    check_instagram_pause(cookie_file)
     jar = MozillaCookieJar(str(cookie_file))
     try:
         jar.load(ignore_discard=True, ignore_expires=True)
@@ -118,6 +207,7 @@ def inloader(profile: str, mode: str, destination: Path | None = None,
         post_metadata_txt_pattern="",
         storyitem_metadata_txt_pattern="",
         request_timeout=600,
+        max_connection_attempts=1,
         sanitize_paths=True,
         quiet=True,
     )
@@ -160,13 +250,25 @@ def inloader(profile: str, mode: str, destination: Path | None = None,
                     "followers": target.followers,
                     "followees": target.followees,
                 }, ensure_ascii=False, indent=2), encoding="utf-8")
-            case "highlights":
-                stage = "highlights download"
-                L.download_highlights(target)
+            case "highlights" | "highlightcovers":
+                try:
+                    stage = "highlights listing"
+                    for highlight in L.get_highlights(target):
+                        stage = "highlight media download"
+                        highlight_target = Path(target.username) / str(highlight.unique_id)
+                        L.download_highlight_cover(highlight, highlight_target)
+                        if mode == "highlights":
+                            for item in highlight.get_items():
+                                L.download_storyitem(item, highlight_target)
+                        stage = "highlights listing"
+                except (KeyError, IndexError) as err:
+                    raise BadResponseException("Unexpected highlights response.") from err
             case "stories":
                 stage = "stories download"
                 L.download_stories(userids=[target], filename_target=target.username)
     except (AbortDownloadException, InstaloaderException, OSError) as err:
+        if is_instagram_pause(err):
+            pause_instagram(cookie_file)
         reason = f"{stage}: {instagram_error_message(err)}"
         if warnings is not None and any(is_instagram_output(path) for path in destination.rglob("*")):
             warnings.append(f"{reason} Only the files downloaded so far will be sent.")
