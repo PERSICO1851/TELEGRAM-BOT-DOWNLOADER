@@ -24,6 +24,7 @@
 - **Private access** — Only configured Telegram IDs can use the bot. Instagram downloads are available in private chats only.
 - **Interactive menu** — Browse TikTok and Instagram guides with inline buttons using `/start` or `/help`.
 - **Consistent updates** — Clear status messages show download progress, warnings, and results.
+- **Live status cards** — Every download updates one progress bar through fetching, packaging, and sending.
 - **Instagram archives** — Photos and videos are bundled into numbered ZIP files under Telegram's upload limit.
 - **Temporary storage** — Files are removed after the request finishes. Files over 50 MB are skipped.
 - **Media cleanup** — Remove recorded media messages with a confirmation button.

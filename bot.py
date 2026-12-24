@@ -264,6 +264,49 @@ async def notify(message, icon: str, title: str, detail: str | None = None) -> N
     await message.reply_text(text, parse_mode="HTML")
 
 
+def progress_text(title: str, detail: str, completed: int, total: int, spinner: str = "⏳") -> str:
+    total = max(total, 1)
+    completed = min(max(completed, 0), total)
+    filled = round(12 * completed / total)
+    bar = "█" * filled + "░" * (12 - filled)
+    return (
+        f"<b>{escape(title)}</b>\n"
+        f"<code>{bar}</code> {completed}/{total}\n"
+        f"{spinner} {escape(detail)}"
+    )
+
+
+async def start_progress(message, title: str, detail: str, total: int):
+    return await message.reply_text(progress_text(title, detail, 0, total), parse_mode="HTML")
+
+
+async def update_progress(status_message, title: str, detail: str, completed: int, total: int,
+                          spinner: str = "⏳") -> None:
+    try:
+        await status_message.edit_text(
+            progress_text(title, detail, completed, total, spinner), parse_mode="HTML"
+        )
+    except TelegramError:
+        logger.debug("Could not update the Telegram download status message.")
+
+
+async def run_with_progress(status_message, title: str, detail: str, completed: int, total: int,
+                            operation):
+    await update_progress(status_message, title, detail, completed, total)
+    task = asyncio.ensure_future(operation)
+    frames = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+    frame = 0
+    while not task.done():
+        try:
+            return await asyncio.wait_for(asyncio.shield(task), timeout=2)
+        except asyncio.TimeoutError:
+            await update_progress(
+                status_message, title, detail, completed, total, frames[frame % len(frames)]
+            )
+            frame += 1
+    return await task
+
+
 async def send_video_file(message, path: Path) -> bool:
     try:
         with path.open("rb") as video_file:
@@ -277,6 +320,14 @@ async def send_video_file(message, path: Path) -> bool:
     except TelegramError:
         await notify(message, "❌", "Upload failed", "Telegram could not send the video.")
     return False
+
+
+async def send_document_file(message, path: Path):
+    with path.open("rb") as file:
+        return await message.reply_document(
+            document=file, filename=path.name,
+            connect_timeout=60, write_timeout=600, read_timeout=600,
+        )
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -316,20 +367,28 @@ async def menu_action(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 async def video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not autho(update):
         return
-    MAX_SIZE = 50 * 1024 * 1024 # telegram can only send max 50mb videos
     URL = update.message.text.strip().split() if update.message and update.message.text else []
     if URL and len(URL) > 1:
         path_video = None
+        status = await start_progress(update.message, "TikTok video", "Preparing download", 2)
         try:
-            await notify(update.message, "⏳", "Download started", URL[1])
-            path_video = await asyncio.to_thread(download, URL[1])
-            if path_video.stat().st_size > MAX_SIZE:
-                await notify(update.message, "⚠️", "File too large", "The video exceeds the 50 MB limit.")
-            elif await send_video_file(update.message, path_video):
-                await notify(update.message, "✅", "Download complete", URL[1])
-        except RuntimeError as err:
-            await notify(update.message, "❌", "Download failed", "Check the link and try again.")
-            return
+            path_video = await run_with_progress(
+                status, "TikTok video", "Downloading video", 0, 2,
+                asyncio.to_thread(download, URL[1]),
+            )
+            if path_video.stat().st_size > MAX_UPLOAD_SIZE:
+                await update_progress(status, "TikTok video", "Video exceeds Telegram's upload limit", 2, 2, "⚠️")
+            else:
+                sent = await run_with_progress(
+                    status, "TikTok video", "Sending video to Telegram", 1, 2,
+                    send_video_file(update.message, path_video),
+                )
+                await update_progress(
+                    status, "TikTok video", "Complete" if sent else "Upload failed", 2, 2,
+                    "✅" if sent else "❌",
+                )
+        except (RuntimeError, OSError) as err:
+            await update_progress(status, "TikTok video", str(err), 2, 2, "❌")
         finally:
             if path_video:
                 path_video.unlink(missing_ok=True) # delete the files from disk
@@ -345,26 +404,48 @@ async def videomult(update: Update,context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     else:
         urls = texts[1:]
-    counter = 1
     if urls and len(urls) > 1:
-        for url in urls:
-            if url:
-                path_video = None
-                try:
-                    await notify(update.message, "⏳", f"Video {counter} · Download started", url)
-                    path_video = await asyncio.to_thread(download, url)
-                    MAX_SIZE = 50 * 1024 * 1024
-                    if path_video.stat().st_size > MAX_SIZE:
-                        await notify(update.message, "⚠️", f"Video {counter} · File too large", "The file exceeds the 50 MB limit.")
-                    elif await send_video_file(update.message, path_video):
-                        await notify(update.message, "✅", f"Video {counter} · Download complete", url)
-                except RuntimeError as err:
-                    await notify(update.message, "❌", f"Video {counter} · Download failed", "Check the link and try again.")
+        total = len(urls) * 2
+        completed = failed = skipped = sent_count = 0
+        status = await start_progress(update.message, "TikTok batch", "Starting downloads", total)
+        for index, url in enumerate(urls, start=1):
+            path_video = None
+            try:
+                path_video = await run_with_progress(
+                    status, "TikTok batch", f"Downloading video {index}/{len(urls)}", completed, total,
+                    asyncio.to_thread(download, url),
+                )
+                completed += 1
+                if path_video.stat().st_size > MAX_UPLOAD_SIZE:
+                    skipped += 1
+                    completed += 1
+                    await update_progress(
+                        status, "TikTok batch", f"Video {index}/{len(urls)} exceeds the upload limit",
+                        completed, total, "⚠️",
+                    )
                     continue
-                finally:
-                    counter += 1
-                    if path_video:
-                        path_video.unlink(missing_ok=True) # delete the files from disk
+                did_send = await run_with_progress(
+                    status, "TikTok batch", f"Sending video {index}/{len(urls)}", completed, total,
+                    send_video_file(update.message, path_video),
+                )
+                completed += 1
+                sent_count += int(did_send)
+                failed += int(not did_send)
+            except (RuntimeError, OSError):
+                failed += 1
+                completed = min(total, completed + 2)
+                await update_progress(
+                    status, "TikTok batch", f"Video {index}/{len(urls)} failed; continuing",
+                    completed, total, "⚠️",
+                )
+            finally:
+                if path_video:
+                    path_video.unlink(missing_ok=True)
+        await update_progress(
+            status, "TikTok batch complete",
+            f"Sent · {sent_count} · Failed · {failed} · Over limit · {skipped}", total, total,
+            "✅" if not failed and not skipped else "⚠️",
+        )
     else:
         await notify(update.message, "⚠️", "Invalid links", "Use /videomult URL1 URL2 with at least two links.")
 
@@ -491,33 +572,50 @@ async def highlightcover(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 
 async def deliver_instagram(message, mode: str, username: str, session: str | None) -> None:
-    await notify(message, "⏳", "Instagram download started", f"{mode} · @{username}")
+    title = f"Instagram · {mode} · @{username}"
+    status_message = await start_progress(message, title, "Connecting to Instagram", 3)
     try:
         with tempfile.TemporaryDirectory(prefix="instagram-", dir=TEMP_DIR) as temp:
             warnings = []
-            folder = await asyncio.to_thread(inloader, username, mode, Path(temp), session, warnings)
+            folder = await run_with_progress(
+                status_message, title, "Downloading media", 0, 3,
+                asyncio.to_thread(inloader, username, mode, Path(temp), session, warnings),
+            )
+            await update_progress(status_message, title, "Download finished; preparing files", 1, 3)
             for warning in warnings:
                 await notify(message, "⚠️", "Download warning", warning)
             files = sorted(path for path in folder.rglob("*") if is_instagram_output(path))
             if not files:
-                await notify(message, "ℹ️", "No content found", "There are no available files to send.")
+                await update_progress(status_message, title, "No content found", 3, 3, "ℹ️")
                 return
-            files = await asyncio.to_thread(archive_instagram_media, files, folder)
+            files = await run_with_progress(
+                status_message, title, "Creating ZIP archives", 1, 3,
+                asyncio.to_thread(archive_instagram_media, files, folder),
+            )
+            total = 2 + len(files)
+            await update_progress(status_message, title, f"Sending {len(files)} files", 2, total)
             sent = failed = skipped = 0
-            for path in files:
+            for index, path in enumerate(files, start=1):
                 if path.stat().st_size > MAX_UPLOAD_SIZE:
                     skipped += 1
+                    await update_progress(
+                        status_message, title, f"Skipping oversized file {index}/{len(files)}", 2 + index, total, "⚠️"
+                    )
                     continue
                 try:
-                    with path.open("rb") as file:
-                        sent_message = await message.reply_document(
-                            document=file, filename=path.name,
-                            connect_timeout=60, write_timeout=600, read_timeout=600,
-                        )
+                    sent_message = await run_with_progress(
+                        status_message, title, f"Uploading archive {index}/{len(files)} · {path.name}",
+                        1 + index, total,
+                        send_document_file(message, path),
+                    )
                     track_media(sent_message)
                     sent += 1
                 except (TimedOut, TelegramError, OSError):
                     failed += 1
+                await update_progress(
+                    status_message, title, f"Processed file {index}/{len(files)}", 2 + index, total,
+                    "⚠️" if failed or skipped else "⏳",
+                )
             if failed and not sent:
                 status = "Telegram upload failed"
                 icon = "❌"
@@ -527,16 +625,20 @@ async def deliver_instagram(message, mode: str, username: str, session: str | No
             else:
                 status = "Instagram download complete"
                 icon = "✅"
-            await notify(
-                message, icon, status,
-                f"Files sent · {sent}\nUpload failures · {failed}\nOver size limit · {skipped}",
+            await update_progress(
+                status_message, status,
+                f"Files sent · {sent} · Upload failures · {failed} · Over size limit · {skipped}",
+                total, total, icon,
             )
     except (ValueError, RuntimeError, OSError) as err:
-        await notify(message, "❌", "Instagram download failed", str(err))
+        await update_progress(status_message, "Instagram download failed", str(err), 3, 3, "❌")
     except TimedOut:
-        await notify(message, "⚠️", "Upload timed out", "Check the chat before retrying. Telegram may have received the file.")
+        await update_progress(
+            status_message, "Upload timed out",
+            "Telegram may have received a file. Check the chat before retrying.", 3, 3, "⚠️",
+        )
     except TelegramError:
-        await notify(message, "❌", "Upload failed", "Telegram could not send the downloaded files.")
+        await update_progress(status_message, "Upload failed", "Telegram could not send the downloaded files.", 3, 3, "❌")
 
 
 async def tiktok_media(update: Update, context: ContextTypes.DEFAULT_TYPE, cover_only: bool) -> None:
@@ -549,32 +651,64 @@ async def tiktok_media(update: Update, context: ContextTypes.DEFAULT_TYPE, cover
     if len(context.args) != 1:
         await notify(message, "⚠️", "Missing link", f"Use {command} URL.")
         return
-    await notify(message, "⏳", "TikTok cover started" if cover_only else "TikTok post started")
+    title = "TikTok cover" if cover_only else "TikTok post"
+    status_message = await start_progress(message, title, "Connecting to TikTok", 3)
     try:
         with tempfile.TemporaryDirectory(prefix="tiktok-", dir=TEMP_DIR) as temp:
             folder = Path(temp)
-            files = await asyncio.to_thread(download_tiktok_post, context.args[0], folder, cover_only)
+            files = await run_with_progress(
+                status_message, title, "Downloading post media", 0, 3,
+                asyncio.to_thread(download_tiktok_post, context.args[0], folder, cover_only),
+            )
             if not cover_only:
-                files = await asyncio.to_thread(archive_images, files, folder)
-            sent = 0
-            for path in files:
+                files = await run_with_progress(
+                    status_message, title, "Packing photo slides", 1, 3,
+                    asyncio.to_thread(archive_images, files, folder),
+                )
+            else:
+                await update_progress(status_message, title, "Cover ready", 1, 3)
+            total = 2 + len(files)
+            sent = failed = skipped = 0
+            for index, path in enumerate(files, start=1):
                 if path.stat().st_size > MAX_UPLOAD_SIZE:
-                    await notify(message, "⚠️", "File skipped", "The file exceeded the 50 MB limit.")
+                    skipped += 1
+                    await update_progress(
+                        status_message, title, f"Skipping oversized file {index}/{len(files)}", 2 + index, total, "⚠️"
+                    )
                     continue
-                with path.open("rb") as file:
-                    sent_message = await message.reply_document(
-                        document=file, filename=path.name,
-                        connect_timeout=60, write_timeout=600, read_timeout=600,
+                try:
+                    sent_message = await run_with_progress(
+                        status_message, title, f"Uploading file {index}/{len(files)} · {path.name}",
+                        1 + index, total, send_document_file(message, path),
                     )
                     track_media(sent_message)
-                sent += 1
-            await notify(message, "✅", "TikTok download complete", f"Files sent · {sent}")
+                    sent += 1
+                except (TimedOut, TelegramError, OSError):
+                    failed += 1
+                await update_progress(
+                    status_message, title, f"Processed file {index}/{len(files)}", 2 + index, total,
+                    "⚠️" if failed or skipped else "⏳",
+                )
+            if failed and not sent:
+                final_title, icon = "Telegram upload failed", "❌"
+            elif failed or skipped:
+                final_title, icon = "TikTok download partial", "⚠️"
+            else:
+                final_title, icon = "TikTok download complete", "✅"
+            await update_progress(
+                status_message, final_title,
+                f"Files sent · {sent} · Upload failures · {failed} · Over size limit · {skipped}",
+                total, total, icon,
+            )
     except (ValueError, RuntimeError, OSError) as err:
-        await notify(message, "❌", "TikTok download failed", str(err))
+        await update_progress(status_message, "TikTok download failed", str(err), 3, 3, "❌")
     except TimedOut:
-        await notify(message, "⚠️", "Upload timed out", "Check the chat before retrying. Telegram may have received the file.")
+        await update_progress(
+            status_message, "Upload timed out",
+            "Telegram may have received a file. Check the chat before retrying.", 3, 3, "⚠️",
+        )
     except TelegramError:
-        await notify(message, "❌", "Upload failed", "Telegram could not send the downloaded files.")
+        await update_progress(status_message, "Upload failed", "Telegram could not send the downloaded files.", 3, 3, "❌")
 
 
 async def tiktokpost(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
