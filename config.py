@@ -6,11 +6,11 @@ load_dotenv(".env")
 
 TOKEN = os.getenv("TOKEN")
 if not TOKEN:
-    raise ValueError("Nessun Token trovato!")
+    raise ValueError("No token found!")
 
 user_id = os.getenv("ID_TELEGRAM")
 ALLOWED_ID = [int(user) for user in user_id.split(",")] if user_id else None
-cookies = str(os.getenv("COOKIES"))
+cookies = os.getenv("COOKIES")
 
 BASE_DIR = Path(__file__).resolve().parent
 TEMP_DIR = BASE_DIR/"temp"

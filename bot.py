@@ -4,8 +4,6 @@ from telegram.ext import (
     Application,
     CommandHandler,
     ContextTypes,
-    MessageHandler,
-    filters,
 )
 from downloader import download
 
@@ -20,8 +18,8 @@ def autho(update : Update) -> bool:
 async def post_init(application: Application) -> None:
     await application.bot.set_my_commands([
         BotCommand("start","Launch App"),
-        BotCommand("tiktok","Download a tiktok video: /tiktok [URL]"),
-        BotCommand("tikmult","Download multiple tiktok videos separate by space: /tikmult [] []")
+        BotCommand("video","Download a video: /video [URL]"),
+        BotCommand("videomult","Download multiple videos separate by space: /videomult [] []")
     ])
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -29,50 +27,51 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     testo = (
     "🎬 *TikTok Downloader Bot*\n\n"
-    "Inviami il link di un video TikTok e te lo mando direttamente qui in chat.\n\n"
-    "📌 *Come funziona*\n"
-    "• Incolla l'URL del video (anche link brevi `vm.tiktok.com` o `vt.tiktok.com`)\n"
-    "• Attendi il completamento del download\n"
-    "• Ricevi il video pronto da guardare o inoltrare\n\n"
-    "⚠️ *Limiti & note*\n"
-    "• Dimensione massima supportata: *50 MB* (limite di Telegram)\n"
-    "• Alcuni contenuti privati o protetti potrebbero richiedere autenticazione\n\n"
-    "Pronto quando vuoi: mandami pure il primo link! 🚀"
+    "Send me a TikTok video link and I'll send the video right here in chat.\n\n"
+    "📌 *How it works*\n"
+    "• Paste the video URL (short links such as `vm.tiktok.com` or `vt.tiktok.com` work too)\n"
+    "• Wait for the download to finish\n"
+    "• Get the video ready to watch or forward\n\n"
+    "⚠️ *Limits & notes*\n"
+    "• Maximum supported size: *50 MB* (Telegram limit)\n"
+    "• Some private or protected content may require authentication\n\n"
+    "Send me your first link whenever you're ready! 🚀"
     )
     await update.message.reply_text(testo,parse_mode="Markdown")
     path_video = None
 
 
-async def tiktok(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not autho(update):
         return
     MAX_SIZE = 50 * 1024 * 1024 # telegram can only send max 50mb videos
     URL = update.message.text.strip().split() if update.message and update.message.text else []
     if URL and len(URL) > 1:
+        path_video = None
         try:
+            await update.message.reply_text(f"⏳ *Download started*\nDownloading the video from `{URL[1]}`…", parse_mode="Markdown")
             path_video = download(URL[1])
-            await update.message.reply_text(f"⏳ *Download avviato*\nSto scaricando il video da `{URL[1]}`…", parse_mode="Markdown")
             if path_video.stat().st_size > MAX_SIZE:
-                await update.message.reply_text("⚠️ *File troppo grande*\nIl video supera il limite di 50 MB.", parse_mode="Markdown")
+                await update.message.reply_text("⚠️ *File too large*\nThe video exceeds the 50 MB limit.", parse_mode="Markdown")
             else:
                 with path_video.open("rb") as video_file:
                     await update.message.reply_video(path_video)
-                    await update.message.reply_text(f"✅ *Download completato*\nVideo scaricato da `{URL[1]}`.", parse_mode="Markdown") 
+                    await update.message.reply_text(f"✅ *Download complete*\nVideo downloaded from `{URL[1]}`.", parse_mode="Markdown") 
         except RuntimeError as err:
-            await update.message.reply_text("❌ *Download non riuscito*\nControlla il link e riprova.", parse_mode="Markdown")
+            await update.message.reply_text("❌ *Download failed*\nCheck the link and try again.", parse_mode="Markdown")
             return
         finally:
             if path_video:
-                path_video.unlink(missing_ok=True) #cancella i file su disco 
+                path_video.unlink(missing_ok=True) # delete the files from disk
     else:
-        await update.message.reply_text("⚠️ *Link mancante*\nUsa `/tiktok URL` e inserisci il link del video.", parse_mode="Markdown")
+        await update.message.reply_text("⚠️ *Missing link*\nUse `/video URL` and include the video link.", parse_mode="Markdown")
     
-async def tikmult(update: Update,context: ContextTypes.DEFAULT_TYPE) -> None:
+async def videomult(update: Update,context: ContextTypes.DEFAULT_TYPE) -> None:
     if not autho(update):
         return
     texts = update.message.text.strip().split() if update.message and update.message.text else []
-    if texts[1:] == []:
-        await update.message.reply_text("⚠️ *Link mancanti*\nUsa `/tikmult URL1 URL2` e inserisci almeno due link.", parse_mode="Markdown")
+    if len(texts[1:]) < 2:
+        await update.message.reply_text("⚠️ *Missing links*\nUse `/videomult URL1 URL2` and include at least two links.", parse_mode="Markdown")
         return
     else:
         urls = texts[1:]
@@ -80,25 +79,26 @@ async def tikmult(update: Update,context: ContextTypes.DEFAULT_TYPE) -> None:
     if urls and len(urls) > 1:
         for url in urls:
             if url:
+                path_video = None
                 try:
                     path_video = download(url)
-                    await update.message.reply_text(f"⏳ *Video {counter}: download avviato*\n`{url}`", parse_mode="Markdown")
+                    await update.message.reply_text(f"⏳ *Video {counter}: download started*\n`{url}`", parse_mode="Markdown")
                     MAX_SIZE = 50 * 1024 * 1024
                     if path_video.stat().st_size > MAX_SIZE:
-                        await update.message.reply_text(f"⚠️ *Video {counter} troppo grande*\nIl file supera il limite di 50 MB.", parse_mode="Markdown")
+                        await update.message.reply_text(f"⚠️ *Video {counter} is too large*\nThe file exceeds the 50 MB limit.", parse_mode="Markdown")
                     else:
                         with path_video.open("rb") as video_file:
                             await update.message.reply_video(video_file)
-                            await update.message.reply_text(f"✅ *Video {counter}: download completato*\n`{url}`", parse_mode="Markdown") 
+                            await update.message.reply_text(f"✅ *Video {counter}: download complete*\n`{url}`", parse_mode="Markdown") 
                 except RuntimeError as err:
-                    await update.message.reply_text(f"❌ *Video {counter}: download non riuscito*\nControlla il link e riprova.", parse_mode="Markdown")
+                    await update.message.reply_text(f"❌ *Video {counter}: download failed*\nCheck the link and try again.", parse_mode="Markdown")
                     continue
                 finally:
                     counter += 1
                     if path_video:
-                        path_video.unlink(missing_ok=True) #cancella i file su disco 
+                        path_video.unlink(missing_ok=True) # delete the files from disk
     else:
-        await update.message.reply_text("⚠️ *Link non validi*\nUsa `/tikmult URL1 URL2` e inserisci almeno due link.", parse_mode="Markdown")
+        await update.message.reply_text("⚠️ *Invalid links*\nUse `/videomult URL1 URL2` and include at least two links.", parse_mode="Markdown")
 
 
 
@@ -106,15 +106,15 @@ def main() -> None:
     app = (Application
            .builder()
            .token(TOKEN)
-            .connect_timeout(20)
-            .write_timeout(120)
-            .read_timeout(60)
+            .connect_timeout(240)
+            .write_timeout(240)
+            .read_timeout(240)
            .post_init(post_init)
            .build()
            )
     app.add_handler(CommandHandler("start",start))
-    app.add_handler(CommandHandler("tiktok",tiktok))
-    app.add_handler(CommandHandler("tikmult",tikmult))
+    app.add_handler(CommandHandler("video",video))
+    app.add_handler(CommandHandler("videomult",videomult))
     app.run_polling()
 
 

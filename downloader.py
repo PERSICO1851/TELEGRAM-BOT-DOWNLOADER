@@ -19,10 +19,19 @@ def download(URL) -> Path:
             info = ydl.extract_info(URL,download=True)
             file_path = Path(ydl.prepare_filename(info))
     except DownloadError as err:
-        raise RuntimeError(f"Errore download TikTok: {err}")
+        raise RuntimeError(f"TikTok download error: {err}")
 
     return file_path
 
 
-def inloader(URL) -> Path:
-    ...
+def inloader(L: instaloader.Instaloader ,mode) -> Path:
+    match mode:
+        case "allpost":
+            try:
+                profile = instaloader.Profile
+            except DownloadError as err:
+                raise RuntimeError(f"Post download error: {err}")
+        case "userprofile":
+            pass
+        case "highlights":
+            pass
