@@ -10,7 +10,7 @@ import uuid
 from urllib.parse import urlsplit
 import yt_dlp
 from yt_dlp.utils import DownloadError
-from config import TEMP_DIR,cookies,INSTAGRAM_COOKIES,INSTAGRAM_SESSIONS_DIR
+from config import TEMP_DIR,cookies,INSTAGRAM_COOKIES
 import instaloader
 from instaloader.exceptions import (
     AbortDownloadException, BadResponseException, InstaloaderException, LoginRequiredException,
@@ -193,7 +193,7 @@ def instagram_error_message(err: Exception) -> str:
     if isinstance(err, BadResponseException):
         return "Instagram returned an unexpected response. Check the Instaloader version and retry later."
     if "302" in detail or "redirected to login" in detail:
-        return "Instagram redirected this session. Re-export a fresh cookie file while logged into Instagram, then upload it with /addcookies NAME."
+        return "Instagram redirected the cookie jar. Export fresh cookies while logged into Instagram and add them with /addcookies."
     if any(code in detail for code in ("500", "502", "503", "504")):
         return "Instagram returned a server error. Try again later."
     if isinstance(err, ConnectionException):
@@ -214,24 +214,16 @@ def is_instagram_output(path: Path) -> bool:
 
 
 def inloader(profile: str, mode: str, destination: Path | None = None,
-             session: str | None = None, warnings: list[str] | None = None,
-             session_owner: int | None = None) -> Path:
+             warnings: list[str] | None = None, cookie_file: str | None = None) -> Path:
     if mode not in {"allpost", "userprofile", "highlights", "highlightcovers", "stories"}:
         raise ValueError("Invalid Instagram mode.")
     profile = profile.removeprefix("@")
     if not re.fullmatch(r"[A-Za-z0-9._]{1,30}", profile) or profile in {".", ".."}:
         raise ValueError("Invalid Instagram username.")
-    if session is not None and not re.fullmatch(r"[A-Za-z0-9_-]+", session):
-        raise ValueError("Invalid session name.")
-
-    if session_owner is not None and session is not None:
-        private_file = INSTAGRAM_SESSIONS_DIR / f"telegram-{session_owner}-{session}.txt"
-        cookie_file = private_file if private_file.is_file() else INSTAGRAM_SESSIONS_DIR / f"{session}.txt"
-    else:
-        cookie_file = INSTAGRAM_COOKIES if session is None else INSTAGRAM_SESSIONS_DIR / f"{session}.txt"
-    jar = MozillaCookieJar(str(cookie_file))
+    selected_cookie_file = Path(cookie_file) if cookie_file else INSTAGRAM_COOKIES
+    jar = MozillaCookieJar(str(selected_cookie_file))
     try:
-        jar.load(ignore_discard=True, ignore_expires=True)
+        jar.load(ignore_discard=True, ignore_expires=False)
     except (OSError, LoadError):
         raise RuntimeError("Cannot read the Instagram Netscape cookie file.") from None
 

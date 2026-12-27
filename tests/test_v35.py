@@ -1,7 +1,9 @@
 import os
 import sys
 import tempfile
+import time
 import unittest
+from http.cookiejar import Cookie, MozillaCookieJar
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -100,6 +102,39 @@ class DownloaderTests(unittest.TestCase):
                 downloader.cleanup_download(files[0])
             self.assertFalse(any(path.exists() for path in files))
             self.assertTrue(unrelated.exists())
+
+
+class CookieStoreTests(unittest.TestCase):
+    @staticmethod
+    def cookie(domain, value, expires, name="sessionid"):
+        return Cookie(
+            0, name, value, None, False, domain, True, domain.startswith("."),
+            "/", True, True, expires, False, None, None, {"HttpOnly": None}, False,
+        )
+
+    def test_merge_replaces_duplicates_and_removes_expired_cookies(self):
+        now = int(time.time())
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            first = folder / "first.txt"
+            second = folder / "second.txt"
+            target = folder / "combined.txt"
+            for path, cookies in (
+                (first, [self.cookie(".example.com", "old", now + 3600),
+                         self.cookie(".example.com", "stale", now - 60, "old-cookie")]),
+                (second, [self.cookie("example.com", "new", now + 7200)]),
+            ):
+                jar = MozillaCookieJar(str(path))
+                for cookie in cookies:
+                    jar.set_cookie(cookie)
+                jar.save(ignore_discard=True, ignore_expires=True)
+
+            stats = bot.merge_cookie_files([first, second], target)
+            merged = MozillaCookieJar(str(target))
+            merged.load(ignore_discard=True, ignore_expires=False)
+
+        self.assertEqual(stats, {"active": 1, "duplicates": 1, "expired": 1})
+        self.assertEqual([cookie.value for cookie in merged], ["new"])
 
 
 class BotUiTests(unittest.TestCase):

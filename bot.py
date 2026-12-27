@@ -10,7 +10,6 @@ import time
 from zipfile import ZIP_STORED, ZipFile
 from pathlib import Path
 from html import escape
-from http.cookiejar import MozillaCookieJar, LoadError
 from urllib.parse import urlsplit
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.error import BadRequest, Conflict, RetryAfter, TelegramError, TimedOut
@@ -25,6 +24,7 @@ from telegram.ext import (
 from downloader import (
     cleanup_download, download, download_tiktok_post, inloader, is_instagram_output, preview_media,
 )
+from cookie_store import merge_cookie_files
 from media_cleanup import forget_media, known_media, remember_media
 
 logger = logging.getLogger(__name__)
@@ -190,6 +190,12 @@ def autho(update : Update) -> bool:
     is_allowed = user.id in ALLOWED_ID
     return False if not is_allowed else True
 
+
+def user_cookie_file(user_id: int) -> str | None:
+    from config import INSTAGRAM_SESSIONS_DIR
+    path = INSTAGRAM_SESSIONS_DIR / f"telegram-{user_id}.txt"
+    return str(path) if path.is_file() else None
+
 async def post_init(application: Application) -> None:
     global BOT_STARTED_AT
     BOT_STARTED_AT = time.monotonic()
@@ -200,7 +206,7 @@ async def post_init(application: Application) -> None:
         BotCommand("video", "Download one TikTok video"),
         BotCommand("download", "Download from a supported website"),
         BotCommand("quality", "Choose download quality"),
-        BotCommand("addcookies", "Add another private cookie session"),
+        BotCommand("addcookies", "Merge cookies into your private cookie jar"),
         BotCommand("videomult", "Download multiple TikTok videos"),
         BotCommand("cookies", "Import your private cookie file"),
         BotCommand("tiktokpost", "Download a TikTok video or photo post"),
@@ -230,7 +236,7 @@ PANELS = {
         "<b>🌐 UNIVERSAL DOWNLOAD</b>\n"
         "━━━━━━━━━━━━━━━━━━\n\n"
         "<b>Bring a link from a supported site.</b>\n"
-        "Paste it here or use <code>/download URL [SESSION]</code>.\n\n"
+        "Paste it here or use <code>/download URL</code>.\n\n"
         "<b>Before it starts, you’ll see:</b>\n"
         "• detected provider and media title\n"
         "• duration and estimated file size\n"
@@ -240,13 +246,10 @@ PANELS = {
     "cookies": (
         "<b>🍪 COOKIE SESSIONS</b>\n"
         "━━━━━━━━━━━━━━━━━━\n\n"
-        "<b>Default account</b>\n"
-        "The cookie paths in <code>.env</code> are used unless you select another session.\n\n"
-        "<b>Add another account</b>\n"
-        "1. Send <code>/addcookies NAME</code>\n"
-        "2. Upload its Netscape-format cookie file as a document\n"
-        "3. Select it with <code>/download URL NAME</code> or an Instagram command\n\n"
-        "Cookie sessions stay private to your Telegram user. Telegram’s in-app browser does not share website cookies with bots. Never send passwords or one-time codes."
+        "<b>One combined file per Telegram user</b>\n"
+        "The cookie paths in <code>.env</code> seed your file the first time. Send <code>/addcookies</code>, then upload a Netscape-format cookie file as a document.\n\n"
+        "Every upload is merged into that file. Duplicate domain/path/name entries are updated and expired cookies are removed. Downloads use the combined file automatically; there are no cookie modes to choose.\n\n"
+        "Telegram’s in-app browser does not share website cookies with bots. Never send passwords or one-time codes."
     ),
     "tiktok": (
         "<b>🎵 TIKTOK TOOLKIT</b>\n"
@@ -260,14 +263,14 @@ PANELS = {
     "instagram": (
         "<b>📷 INSTAGRAM TOOLKIT</b>\n"
         "━━━━━━━━━━━━━━━━━━\n\n"
-        "<code>/instagram MODE USERNAME [SESSION]</code>\n\n"
+        "<code>/instagram MODE USERNAME</code>\n\n"
         "<b>Choose what to save</b>\n"
         "• <code>allpost</code> · profile posts\n"
         "• <code>userprofile</code> · picture and details\n"
         "• <code>highlights</code> · covers and items\n"
         "• <code>stories</code> · active stories\n\n"
         "Private profiles, highlights, and stories may need a session with access. Photos and videos are bundled into ZIP files.\n\n"
-        "<b>Highlight covers only</b>\n<code>/highlightcover USERNAME [SESSION]</code>"
+        "<b>Highlight covers only</b>\n<code>/highlightcover USERNAME</code>"
     ),
     "cleanup": (
         "<b>🧹 CHAT CLEANUP</b>\n"
@@ -554,7 +557,10 @@ async def video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         try:
             path_video = await run_with_progress(
                 status, "TikTok video", "Downloading video", 0, 2,
-                asyncio.to_thread(download, URL[1], None, context.user_data.get("quality", "max")),
+                asyncio.to_thread(
+                    download, URL[1], user_cookie_file(update.effective_user.id),
+                    context.user_data.get("quality", "max"),
+                ),
             )
             if path_video.stat().st_size > MAX_UPLOAD_SIZE:
                 await update_progress(status, "TikTok video", "Video exceeds Telegram's upload limit", 2, 2, "⚠️")
@@ -598,23 +604,11 @@ async def universal_download(update: Update, context: ContextTypes.DEFAULT_TYPE)
     urls = [args[0]] if args else message_urls(message)
     if not args and not urls:
         return
-    session = args[1] if len(args) == 2 else None
-    if len(urls) != 1 or len(args) > 2:
-        await notify(message, "⚠️", "Send one media link", "Use /download URL [SESSION]. Playlists are disabled.")
+    if len(urls) != 1 or len(args) > 1:
+        await notify(message, "⚠️", "Send one media link", "Use /download URL. Playlists are disabled.")
         return
     url = urls[0]
-    cookie_file = None
-    if session:
-        if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", session):
-            await notify(message, "⚠️", "Invalid session name", "Use only letters, numbers, underscores, and hyphens.")
-            return
-        from config import INSTAGRAM_SESSIONS_DIR
-        user = update.effective_user
-        candidate = INSTAGRAM_SESSIONS_DIR / f"telegram-{user.id}-{session}.txt" if user else None
-        if candidate is None or not candidate.is_file():
-            await notify(message, "⚠️", "Cookie session not found", "Use /addcookies NAME to add a private session first.")
-            return
-        cookie_file = str(candidate)
+    cookie_file = user_cookie_file(update.effective_user.id)
     status_message = await start_progress(message, "Link preview", "Inspecting provider", 1)
     try:
         info = await run_with_progress(
@@ -639,7 +633,6 @@ async def universal_download(update: Update, context: ContextTypes.DEFAULT_TYPE)
     context.user_data["pending_download"] = {
         "token": token,
         "url": url,
-        "session": session,
         "quality": quality,
         "expires": time.monotonic() + 300,
     }
@@ -685,16 +678,7 @@ async def confirm_download(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await query.edit_message_text("Download cancelled.")
         return
 
-    cookie_file = None
-    session = pending.get("session")
-    if session:
-        from config import INSTAGRAM_SESSIONS_DIR
-        candidate = INSTAGRAM_SESSIONS_DIR / f"telegram-{user.id}-{session}.txt"
-        if not candidate.is_file():
-            await query.edit_message_reply_markup(reply_markup=None)
-            await query.edit_message_text("Cookie session not found. Add it again with /addcookies.")
-            return
-        cookie_file = str(candidate)
+    cookie_file = user_cookie_file(user.id)
     await query.edit_message_reply_markup(reply_markup=None)
     PROGRESS_STARTED_AT[(message.chat_id, message.message_id)] = time.monotonic()
     await deliver_universal(message, pending["url"], cookie_file, pending.get("quality", "max"))
@@ -738,11 +722,11 @@ async def addcookies(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     message = update.effective_message
     if message is None or update.effective_user is None:
         return
-    if len(context.args) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", context.args[0]):
-        await notify(message, "⚠️", "Choose a session name", "Use /addcookies NAME, then upload a Netscape cookie file as a document.")
+    if context.args:
+        await notify(message, "⚠️", "No session name needed", "Use /addcookies, then upload the Netscape cookie file to append to your combined jar.")
         return
-    context.user_data["cookie_session_pending"] = context.args[0]
-    await notify(message, "🍪", "Ready for cookie file", "Now upload your own Netscape-format cookie file as a document in this private chat.")
+    context.user_data["cookie_import_pending"] = True
+    await notify(message, "🍪", "Ready to merge cookies", "Upload a Netscape-format cookie file as a document. Duplicates are replaced and expired cookies are dropped.")
 
 
 async def cookies_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -757,30 +741,37 @@ async def receive_cookies(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     message = update.effective_message
     user = update.effective_user
     document = message.document if message else None
-    session = context.user_data.get("cookie_session_pending")
-    if not message or not user or not document or not session:
+    if not message or not user or not document or not context.user_data.get("cookie_import_pending"):
         return
     if document.file_size and document.file_size > 5_000_000:
         await notify(message, "⚠️", "Cookie file too large", "Cookie files must be 5 MB or smaller.")
         return
-    from config import INSTAGRAM_SESSIONS_DIR
+    from config import BASE_DIR, INSTAGRAM_COOKIES, INSTAGRAM_SESSIONS_DIR, cookies
     INSTAGRAM_SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
-    target = INSTAGRAM_SESSIONS_DIR / f"telegram-{user.id}-{session}.txt"
+    target = INSTAGRAM_SESSIONS_DIR / f"telegram-{user.id}.txt"
     temporary = INSTAGRAM_SESSIONS_DIR / f".upload-{secrets.token_hex(8)}.tmp"
     try:
         telegram_file = await document.get_file()
         await telegram_file.download_to_drive(custom_path=str(temporary))
-        jar = MozillaCookieJar(str(temporary))
-        try:
-            jar.load(ignore_discard=True, ignore_expires=True)
-        except (OSError, LoadError):
-            raise ValueError("The file is not a readable Netscape cookie file.") from None
-        if not any(True for _ in jar):
-            raise ValueError("The cookie file is empty.")
         os.chmod(temporary, 0o600)
-        temporary.replace(target)
-        context.user_data.pop("cookie_session_pending", None)
-        await notify(message, "✅", "Cookie session saved", "Select it by name for universal or Instagram downloads.")
+        sources = [target, *sorted(INSTAGRAM_SESSIONS_DIR.glob(f"telegram-{user.id}-*.txt"))]
+        for configured in (cookies, INSTAGRAM_COOKIES):
+            if configured:
+                path = Path(configured).expanduser()
+                sources.append(path if path.is_absolute() else BASE_DIR / path)
+        sources.append(temporary)
+        unique_sources = list(dict.fromkeys(path.resolve() for path in sources))
+        stats = merge_cookie_files(unique_sources, target)
+        temporary.unlink(missing_ok=True)
+        for old_file in INSTAGRAM_SESSIONS_DIR.glob(f"telegram-{user.id}-*.txt"):
+            old_file.unlink(missing_ok=True)
+        if stats["active"] == 0:
+            target.unlink(missing_ok=True)
+        context.user_data.pop("cookie_import_pending", None)
+        await notify(
+            message, "✅", "Cookie jar updated",
+            f"Active · {stats['active']}   Updated duplicates · {stats['duplicates']}   Removed expired · {stats['expired']}",
+        )
     except (TelegramError, OSError, ValueError) as err:
         temporary.unlink(missing_ok=True)
         await notify(message, "❌", "Cookie import failed", str(err))
@@ -803,7 +794,10 @@ async def videomult(update: Update,context: ContextTypes.DEFAULT_TYPE) -> None:
             try:
                 path_video = await run_with_progress(
                     status, "TikTok batch", f"Downloading video {index}/{len(urls)}", completed, total,
-                    asyncio.to_thread(download, url, None, context.user_data.get("quality", "max")),
+                    asyncio.to_thread(
+                        download, url, user_cookie_file(update.effective_user.id),
+                        context.user_data.get("quality", "max"),
+                    ),
                 )
                 completed += 1
                 if path_video.stat().st_size > MAX_UPLOAD_SIZE:
@@ -938,12 +932,11 @@ async def instagram(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if message is None:
         return
     args = context.args
-    if len(args) not in (2, 3) or args[0] not in {"allpost", "userprofile", "highlights", "stories"}:
-        await notify(message, "⚠️", "Invalid command", "Use /instagram MODE USERNAME [SESSION]. Open /help for the available modes.")
+    if len(args) != 2 or args[0] not in {"allpost", "userprofile", "highlights", "stories"}:
+        await notify(message, "⚠️", "Invalid command", "Use /instagram MODE USERNAME. Open /help for the available modes.")
         return
-    mode, username = args[:2]
-    session = args[2] if len(args) == 3 else None
-    await deliver_instagram(message, mode, username, session, update.effective_user.id)
+    mode, username = args
+    await deliver_instagram(message, mode, username, update.effective_user.id)
 
 
 async def highlightcover(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -952,17 +945,15 @@ async def highlightcover(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     message = update.effective_message
     if message is None:
         return
-    if len(context.args) not in (1, 2):
-        await notify(message, "⚠️", "Missing username", "Use /highlightcover USERNAME [SESSION].")
+    if len(context.args) != 1:
+        await notify(message, "⚠️", "Missing username", "Use /highlightcover USERNAME.")
         return
     await deliver_instagram(
-        message, "highlightcovers", context.args[0],
-        context.args[1] if len(context.args) == 2 else None,
-        update.effective_user.id,
+        message, "highlightcovers", context.args[0], update.effective_user.id,
     )
 
 
-async def deliver_instagram(message, mode: str, username: str, session: str | None,
+async def deliver_instagram(message, mode: str, username: str,
                             session_owner: int | None = None) -> None:
     title = f"Instagram · {mode} · @{username}"
     status_message = await start_progress(message, title, "Connecting to Instagram", 3)
@@ -971,7 +962,10 @@ async def deliver_instagram(message, mode: str, username: str, session: str | No
             warnings = []
             folder = await run_with_progress(
                 status_message, title, "Downloading media", 0, 3,
-                asyncio.to_thread(inloader, username, mode, Path(temp), session, warnings, session_owner),
+                asyncio.to_thread(
+                    inloader, username, mode, Path(temp), warnings,
+                    user_cookie_file(session_owner) if session_owner is not None else None,
+                ),
             )
             await update_progress(status_message, title, "Download finished; preparing files", 1, 3)
             for warning in warnings:

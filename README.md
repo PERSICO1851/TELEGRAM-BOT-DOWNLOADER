@@ -19,12 +19,11 @@ See the [3.5.0 changelog](CHANGELOG.md) for this release's updates.
 ## ✨ Features
 
 - **TikTok videos** — Download one video or submit multiple links.
-- **Universal links** — Paste a supported link for a provider, title, duration, and size preview before confirming the download. `/download URL [SESSION]` works too; playlists are disabled.
+- **Universal links** — Paste a supported link for a provider, title, duration, and size preview before confirming the download. `/download URL` works too; playlists are disabled.
 - **TikTok posts and covers** — Save a video or photo post, or the cover of a video.
 - **Instagram content** — Download posts, profile pictures and information, highlights, or active stories available to the configured account.
 - **Highlight covers** — Download only the cover images from available Instagram highlights.
-- **Session selection** — Use the default environment cookie file or select a named private session.
-- **Private cookie sessions** — Add named Netscape cookie files in Telegram private chat for Instagram or universal downloads. The `.env` cookie paths remain the defaults.
+- **Combined cookies** — `/addcookies` merges configured and uploaded Netscape cookies into one private file per Telegram user, updates duplicates, and drops expired entries.
 - **Quality preferences** — `/quality max`, `/quality 1080`, `/quality 720`, or `/quality 480` sets the cap for yt-dlp downloads. Maximum is the default.
 - **Private access** — Only configured Telegram IDs can use the bot. Instagram downloads are available in private chats only.
 - **Interactive menu** — Browse TikTok and Instagram guides with inline buttons using `/start` or `/help`.
@@ -67,13 +66,11 @@ INSTAGRAM_COOKIES=cookies.txt
 | `COOKIES` | Optional cookie file path for yt-dlp. |
 | `INSTAGRAM_COOKIES` | Default Instagram Netscape cookie file. Relative paths are resolved from the project directory. |
 
-### 3. Add an Instagram session
+### 3. Add cookies
 
-Place your own valid Netscape-format cookie file at `cookies.txt`, or set `INSTAGRAM_COOKIES` to its path. It must include Instagram cookies named `sessionid`, `csrftoken`, and `ds_user_id`.
+The configured `COOKIES` and `INSTAGRAM_COOKIES` files are used as defaults. To combine them with extra cookies, send `/addcookies` to the bot in a private chat, then upload a Netscape-format cookie file as a document.
 
-Each file represents one Instagram account. For additional accounts, place separate files in `sessions/`, for example `sessions/work.txt`, or add them privately in Telegram with `/addcookies work` and upload the Netscape-format cookie file. Select one by its name when using the command.
-
-The bot checks the session with Instagram before downloading. Expired sessions must be replaced with a valid cookie file. Telegram login does not create an Instagram session.
+The bot merges the configured cookie files and uploads into one private file per Telegram user. Duplicate entries are replaced by the latest cookie, expired entries are dropped, and the previous named files uploaded by that user are removed. Downloads use the combined file automatically. Telegram login does not create website cookies.
 
 ### 4. Start the bot
 
@@ -96,15 +93,15 @@ Telegram does not provide a live presence indicator for bots. An unexpected cras
 | `/start` | Shows the welcome message. |
 | `/help` | Opens the interactive command guide. |
 | `/status` | Shows uptime and current download activity. |
-| `/download URL [SESSION]` | Shows a preview, then downloads a single media item from a site supported by yt-dlp after confirmation. Pasting a link does the same. |
+| `/download URL` | Shows a preview, then downloads a single media item from a site supported by yt-dlp after confirmation. Pasting a link does the same. |
 | `/quality [max\|1080\|720\|480]` | Shows or changes the quality preference for yt-dlp downloads. The setting is kept in memory until restart. |
-| `/addcookies NAME` | Starts a private import of a named Netscape cookie file. Upload the file as a document after the command. |
+| `/addcookies` | Merges an uploaded Netscape cookie file into your one private cookie file and removes duplicates and expired entries. |
 | `/video URL` | Downloads and sends one video (legacy command). |
 | `/videomult URL1 URL2` | Downloads multiple videos from space-separated links. |
 | `/tiktokpost URL` | Downloads one TikTok video or photo post. Photo slides are bundled into ZIP files. |
 | `/tiktokcover URL` | Downloads the cover of a TikTok video. |
-| `/instagram MODE USERNAME [SESSION]` | Downloads Instagram content using the default or named session. |
-| `/highlightcover USERNAME [SESSION]` | Downloads highlight covers using the default or named session. |
+| `/instagram MODE USERNAME` | Downloads Instagram content using your combined cookie file or the configured default. |
+| `/highlightcover USERNAME` | Downloads highlight covers using your combined cookie file or the configured default. |
 | `/clearmedia` | Asks for confirmation, then removes recorded media from the current chat. |
 
 ### Media cleanup
@@ -131,12 +128,12 @@ Telegram generally allows deletion only within 48 hours. Bots cannot fetch the f
 /tiktokcover https://www.tiktok.com/@creator/video/123456789
 /instagram userprofile example_user
 /highlightcover example_user
-/instagram stories example_user work
+/instagram stories example_user
 ```
 
-Replace the example links and usernames with content you are authorized to download. The last example uses `sessions/work.txt`. For an uploaded Telegram session, use its name with Instagram or a universal link, such as `/instagram stories example_user work` or `/download URL work`.
+Replace the example links and usernames with content you are authorized to download. Cookie sessions are selected automatically from your combined file; the commands have no session argument.
 
-Telegram's in-app browser does not expose website login cookies to bots. Cookie sessions must be exported by the account owner in Netscape format and uploaded as a document in the bot's private chat. The bot never asks for account passwords or one-time codes. `/addcookies NAME` stores the additional session privately for that Telegram user; it does not replace `COOKIES` or `INSTAGRAM_COOKIES`.
+Telegram's in-app browser does not expose website login cookies to bots. Cookie files must be exported by the account owner in Netscape format and uploaded as documents in the bot's private chat. The bot never asks for account passwords or one-time codes. Cookie files are combined per Telegram user and kept private.
 
 ## 📁 Project structure
 
@@ -148,7 +145,7 @@ Telegram's in-app browser does not expose website login cookies to bots. Cookie 
 ├── config.py           # Environment settings and paths
 ├── requirements.txt    # Python dependencies
 ├── cookies.txt         # Default Instagram session (private)
-├── sessions/           # Optional named cookie files (private)
+├── sessions/           # One combined cookie file per Telegram user (private)
 └── temp/               # Temporary downloads
 ```
 
