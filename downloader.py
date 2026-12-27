@@ -230,7 +230,11 @@ def inloader(profile: str, mode: str, destination: Path | None = None,
         L.load_session("", instagram_cookies)
         username = L.test_login()
         if not username:
-            raise RuntimeError("Instagram session is invalid or expired.")
+            # Instagram's login probe can fail even when the browser session cookies
+            # are usable (for example when its profile GraphQL probe is restricted).
+            # Continue with the account ID from the required ds_user_id cookie and let
+            # the requested profile operation determine whether Instagram accepts it.
+            username = instagram_cookies["ds_user_id"]
         L.load_session(username, instagram_cookies)
         L.context.raise_all_errors = True
         stage = "profile lookup"
