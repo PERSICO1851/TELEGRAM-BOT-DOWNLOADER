@@ -23,7 +23,7 @@ See the [3.0.0 changelog](CHANGELOG.md) for this release's updates.
 - **TikTok posts and covers** — Save a video or photo post, or the cover of a video.
 - **Instagram content** — Download posts, profile pictures and information, highlights, or active stories available to the configured account.
 - **Highlight covers** — Download only the cover images from available Instagram highlights.
-- **Session selection** — Use a default Netscape cookie file or select a named Instagram session.
+- **Session selection** — Instagram commands try the default cookie file first and then all private sessions added by that user; an optional name still selects one session explicitly.
 - **Private cookie sessions** — Add named Netscape cookie files in Telegram private chat for Instagram or universal downloads. The `.env` cookie paths remain the defaults.
 - **Private access** — Only configured Telegram IDs can use the bot. Instagram downloads are available in private chats only.
 - **Interactive menu** — Browse TikTok and Instagram guides with inline buttons using `/start` or `/help`.
@@ -101,8 +101,8 @@ Telegram does not provide a live presence indicator for bots. An unexpected cras
 | `/videomult URL1 URL2` | Downloads multiple videos from space-separated links. |
 | `/tiktokpost URL` | Downloads one TikTok video or photo post. Photo slides are bundled into ZIP files. |
 | `/tiktokcover URL` | Downloads the cover of a TikTok video. |
-| `/instagram MODE USERNAME [SESSION]` | Downloads Instagram content using the default or named session. |
-| `/highlightcover USERNAME [SESSION]` | Downloads only the covers of an Instagram profile's highlights. |
+| `/instagram MODE USERNAME [SESSION]` | Downloads Instagram content, trying all of your sessions unless a name is specified. |
+| `/highlightcover USERNAME [SESSION]` | Downloads highlight covers, trying all of your sessions unless a name is specified. |
 | `/clearmedia` | Asks for confirmation, then removes recorded media from the current chat. |
 
 ### Media cleanup

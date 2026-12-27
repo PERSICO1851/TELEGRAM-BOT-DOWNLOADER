@@ -6,6 +6,8 @@
 - Added per-user named cookie imports with `/addcookies`; uploaded Netscape cookie files can be selected for universal or Instagram downloads.
 - Universal yt-dlp downloads try the configured `COOKIES` file first, then every cookie session added by the requesting user, and stop at the first successful download.
 - Instagram cookie handling no longer rejects a session solely because Instagram's preliminary login probe is unavailable; the requested operation now verifies access.
+- Restored three connection attempts for Instagram requests and included the underlying connection detail in failure messages.
+- Instagram commands without an explicit session now try the configured default and each session added by the requesting Telegram user. Transient Stories connection errors retry with backoff; login redirects move on to the next session.
 - Kept the `.env` cookie files as the default sessions and added dedicated menu panels for universal links and cookie help.
 - Added URL scheme and local host checks for universal downloads and isolated output filenames for concurrent requests.
 - Updated bot descriptions and documentation for the v3.0 commands and cookie workflow.
