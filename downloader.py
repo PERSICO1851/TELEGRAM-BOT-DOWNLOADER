@@ -45,8 +45,10 @@ def preview_media(URL: str, cookie_file: str | None = None) -> dict:
         "no_warnings": True,
         "skip_download": True,
         "socket_timeout": 60,
-        "cookiefile": cookie_file if cookie_file is not None else cookies,
     }
+    selected_cookies = cookie_file or cookies
+    if selected_cookies:
+        options["cookiefile"] = selected_cookies
     try:
         with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(URL, download=False)
@@ -70,17 +72,19 @@ def download(URL, cookie_file: str | None = None, quality: str = "max") -> Path:
     }
     if quality not in formats:
         quality = "max"
-    selected_cookies = cookie_file if cookie_file is not None else cookies
+    selected_cookies = cookie_file or cookies
     output_prefix = uuid.uuid4().hex
     ydl_opts = {
     "outtmpl": str(TEMP_DIR / f"{output_prefix}-%(id)s.%(ext)s"),
     "noplaylist": True,
     "quiet": True,
+    "noprogress": True,
     "socket_timeout": 600,
-    "cookiefile" : selected_cookies,
     "format": formats[quality],
     "allowed_protocols": ["http", "https", "ftp", "ftps", "m3u8", "m3u8_native", "http_dash_segments", "dash"],
     }
+    if selected_cookies:
+        ydl_opts["cookiefile"] = selected_cookies
     file_path = None
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:

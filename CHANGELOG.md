@@ -10,6 +10,7 @@
 - Added link previews with provider, title, duration, and approximate size before download confirmation.
 - Added maximum, 1080p, 720p, and 480p quality preferences, with maximum as the default.
 - Redesigned the Telegram home screen and added a compact preferences panel.
+- Added automated checks for link previews, quality selection, progress rendering, URL validation, and temporary-file cleanup.
 - Kept the `.env` cookie files as the default sessions and added dedicated menu panels for universal links and cookie help.
 - Added URL scheme and local host checks for universal downloads and isolated output filenames for concurrent requests.
 - Updated bot descriptions and documentation for the v3.5 commands and cookie workflow.

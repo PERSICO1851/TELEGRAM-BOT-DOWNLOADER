@@ -213,48 +213,67 @@ async def post_init(application: Application) -> None:
 
 PANELS = {
     "home": (
-        f"<b>◦ DOWNLOADER · v{BOT_VERSION}</b>\n"
-        "\nDrop a link here. I’ll identify the source and show a quick preview before downloading.\n\n"
-        "<code>VIDEO   ·   AUDIO   ·   PHOTOS</code>\n"
-        "\nChoose a section below to explore."
+        f"<b>✨ SOCIAL STUDIO</b>  <code>v{BOT_VERSION}</code>\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "<i>Your media, ready in a few taps.</i>\n\n"
+        "<b>QUICK START</b>\n"
+        "①  Paste a link into the chat\n"
+        "②  Check the provider and media preview\n"
+        "③  Confirm the download at your chosen quality\n\n"
+        "<b>EXPLORE</b>\n"
+        "🌐  Universal links · video and audio\n"
+        "🎵  TikTok · videos, posts and covers\n"
+        "📷  Instagram · posts, stories and highlights\n\n"
+        "Choose a tool below or send a link now."
     ),
     "download": (
-        "<b>◦ UNIVERSAL LINK</b>\n\n"
-        "Paste a supported link or send:\n<code>/download URL [SESSION]</code>\n\n"
-        "You’ll see the detected provider, title and duration. Confirm to download.\n"
-        "Default quality is <b>Maximum</b>. Playlists are off."
+        "<b>🌐 UNIVERSAL DOWNLOAD</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        "<b>Bring a link from a supported site.</b>\n"
+        "Paste it here or use <code>/download URL [SESSION]</code>.\n\n"
+        "<b>Before it starts, you’ll see:</b>\n"
+        "• detected provider and media title\n"
+        "• duration and estimated file size\n"
+        "• the quality that will be used\n\n"
+        "Tap <b>Download</b> to confirm. Maximum quality is the default; playlists are off."
     ),
     "cookies": (
-        "<b>◦ COOKIE SESSIONS</b>\n\n"
-        "The cookie file configured in <code>.env</code> remains the default. To add another account, send <code>/addcookies NAME</code>, then upload its Netscape-format cookie file as a document.\n\n"
-        "Use the saved name with Instagram: <code>/instagram MODE USERNAME NAME</code>.\n"
-        "For supported media sites, the <code>COOKIES</code> path in <code>.env</code> is the default; add a private session with <code>/addcookies NAME</code> and select it with <code>/download URL NAME</code>.\n\n"
-        "Telegram's in-app browser does not let bots read website login cookies. Never send passwords or one-time codes."
+        "<b>🍪 COOKIE SESSIONS</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        "<b>Default account</b>\n"
+        "The cookie paths in <code>.env</code> are used unless you select another session.\n\n"
+        "<b>Add another account</b>\n"
+        "1. Send <code>/addcookies NAME</code>\n"
+        "2. Upload its Netscape-format cookie file as a document\n"
+        "3. Select it with <code>/download URL NAME</code> or an Instagram command\n\n"
+        "Cookie sessions stay private to your Telegram user. Telegram’s in-app browser does not share website cookies with bots. Never send passwords or one-time codes."
     ),
     "tiktok": (
-        "<b>◦ TIKTOK</b>\n\n"
-        "<b>One video</b>\n<code>/video URL</code>\n\n"
-        "<b>Multiple videos</b>\n<code>/videomult URL1 URL2</code>\n\n"
+        "<b>🎵 TIKTOK TOOLKIT</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        "<b>Quick video</b>\n<code>/video URL</code>\n\n"
+        "<b>Batch videos</b>\n<code>/videomult URL1 URL2</code>\n\n"
         "<b>Video or photo post</b>\n<code>/tiktokpost URL</code>\n\n"
-        "<b>Video cover</b>\n<code>/tiktokcover URL</code>\n\n"
-        "Paste full or short TikTok links. Files over 50 MB cannot be sent."
+        "<b>Cover image</b>\n<code>/tiktokcover URL</code>\n\n"
+        "Full and short TikTok links are accepted. Downloads over Telegram’s file limit are skipped."
     ),
     "instagram": (
-        "<b>◦ INSTAGRAM</b>\n\n"
+        "<b>📷 INSTAGRAM TOOLKIT</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
         "<code>/instagram MODE USERNAME [SESSION]</code>\n\n"
-        "<b>Modes</b>\n"
-        "• <code>allpost</code> · Profile posts\n"
-        "• <code>userprofile</code> · Picture and profile details\n"
-        "• <code>highlights</code> · Highlight collections\n"
-        "• <code>stories</code> · Active stories\n\n"
-        "<b>Highlight covers only</b>\n<code>/highlightcover USERNAME [SESSION]</code>\n\n"
-        "Images are bundled into ZIP files. Optional sessions use a configured cookie file."
+        "<b>Choose what to save</b>\n"
+        "• <code>allpost</code> · profile posts\n"
+        "• <code>userprofile</code> · picture and details\n"
+        "• <code>highlights</code> · covers and items\n"
+        "• <code>stories</code> · active stories\n\n"
+        "Private profiles, highlights, and stories may need a session with access. Photos and videos are bundled into ZIP files.\n\n"
+        "<b>Highlight covers only</b>\n<code>/highlightcover USERNAME [SESSION]</code>"
     ),
     "cleanup": (
-        "<b>◦ MEDIA CLEANUP</b>\n\n"
-        "Remove media messages this bot has recorded in the current chat.\n\n"
-        "You will see the number of messages first and must confirm before anything is deleted.\n"
-        "In groups, you and the bot need administrator access. Telegram limits deletion to recent messages."
+        "<b>🧹 CHAT CLEANUP</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        "Review the media messages this bot has recorded in this chat, then confirm before deletion.\n\n"
+        "Telegram limits deletion to recent messages. In groups, you and the bot need administrator access."
     ),
 }
 
@@ -265,10 +284,12 @@ QUALITY_LABELS = {"max": "Maximum", "1080": "1080p", "720": "720p", "480": "480p
 def settings_text(context: ContextTypes.DEFAULT_TYPE) -> str:
     quality = context.user_data.get("quality", "max")
     return (
-        "<b>◦ PREFERENCES</b>\n\n"
-        f"Download quality  ·  <b>{QUALITY_LABELS.get(quality, 'Maximum')}</b>\n\n"
-        "Maximum is selected by default. Lower limits can reduce file size and upload time.\n"
-        "Your choice stays in memory while the bot is running."
+        "<b>⚙️ DOWNLOAD PREFERENCES</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        f"<b>Current quality</b>  ·  {QUALITY_LABELS.get(quality, 'Maximum')}\n\n"
+        "<b>MAX</b> chooses the best available source.\n"
+        "<b>1080p · 720p · 480p</b> cap the video height and can save space.\n\n"
+        "Tap a quality below or use <code>/quality 720</code>. The default is MAX; your choice stays in memory until restart."
     )
 
 
@@ -305,18 +326,17 @@ def live_status_text() -> str:
 def panel_keyboard(panel: str, selected_quality: str = "max") -> InlineKeyboardMarkup:
     if panel == "home":
         return InlineKeyboardMarkup([
+            [InlineKeyboardButton("🌐  Start with a link", callback_data="menu:download")],
             [
-                InlineKeyboardButton("↗  Universal link", callback_data="menu:download"),
+                InlineKeyboardButton("🎵  TikTok", callback_data="menu:tiktok"),
+                InlineKeyboardButton("📷  Instagram", callback_data="menu:instagram"),
             ],
             [
-                InlineKeyboardButton("♪  TikTok", callback_data="menu:tiktok"),
-                InlineKeyboardButton("◎  Instagram", callback_data="menu:instagram"),
+                InlineKeyboardButton("⚙️  Quality & settings", callback_data="menu:settings"),
+                InlineKeyboardButton("📡  Live status", callback_data="menu:status"),
             ],
-            [
-                InlineKeyboardButton("⚙  Preferences", callback_data="menu:settings"),
-                InlineKeyboardButton("◉  Status", callback_data="menu:status"),
-            ],
-            [InlineKeyboardButton("⌫  Clean media", callback_data="menu:cleanup")],
+            [InlineKeyboardButton("🍪  Accounts", callback_data="menu:cookies"),
+             InlineKeyboardButton("🧹  Clean media", callback_data="menu:cleanup")],
         ])
     if panel == "settings":
         return InlineKeyboardMarkup([
@@ -369,11 +389,13 @@ def progress_text(title: str, detail: str, completed: int, total: int, spinner: 
     )
     minutes, seconds = divmod(max(elapsed, 0), 60)
     return (
-        f"<b>╭─ 🎬 {escape(title)}</b>\n"
-        f"<code>│ {bar}  {percent:3d}%</code>\n"
-        f"<code>│ {phase_line}</code>\n"
-        f"<code>╰─ ⏱ {minutes:02d}:{seconds:02d}</code>\n"
-        f"\n{spinner}  <b>{escape(detail)}</b>"
+        f"<b>✨ SOCIAL STUDIO  ·  {escape(title)}</b>\n"
+        "<code>┏━━━━━━━━━━━━━━━━━━━━━━━━━━┓</code>\n"
+        f"<code>┃ {bar}  {percent:3d}% ┃</code>\n"
+        f"<code>┃ {phase_line}</code>\n"
+        "<code>┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛</code>\n"
+        f"\n{spinner}  <b>{escape(detail)}</b>\n"
+        f"<code>ELAPSED  {minutes:02d}:{seconds:02d}</code>"
     )
 
 
@@ -623,13 +645,15 @@ async def universal_download(update: Update, context: ContextTypes.DEFAULT_TYPE)
     }
     PROGRESS_STARTED_AT.pop((status_message.chat_id, status_message.message_id), None)
     await status_message.edit_text(
-        "<b>◦ DOWNLOAD PREVIEW</b>\n\n"
-        f"<b>{escape(title)}</b>\n\n"
-        f"Source  ·  {escape(provider)}\n"
-        f"Length  ·  {escape(duration_text)}\n"
-        f"Size  ·  {escape(size_text)}\n"
-        f"Quality  ·  {escape(QUALITY_LABELS.get(quality, 'Maximum'))}\n\n"
-        "Ready when you are.",
+        "<b>✨ MEDIA PREVIEW</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        f"🎞  <b>{escape(title)}</b>\n\n"
+        "<b>DETAILS</b>\n"
+        f"🌐  Source     ·  {escape(provider)}\n"
+        f"⏱  Duration ·  {escape(duration_text)}\n"
+        f"📦  Estimate ·  {escape(size_text)}\n"
+        f"💎  Quality   ·  {escape(QUALITY_LABELS.get(quality, 'Maximum'))}\n\n"
+        "Review the details, then choose an action below.",
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup([[
             InlineKeyboardButton("⬇  Download", callback_data=f"media:download:{token}"),
