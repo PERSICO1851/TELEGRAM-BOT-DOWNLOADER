@@ -1,10 +1,10 @@
 <div align="center">
 
-# 🎬 Social Downloader Bot · v3.0
+# 🎬 Social Downloader Bot · v3.5
 
 **Download media from supported websites, TikTok and authorized Instagram content from Telegram.**
 
-See the [3.0.0 changelog](CHANGELOG.md) for this release's updates.
+See the [3.5.0 changelog](CHANGELOG.md) for this release's updates.
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Telegram](https://img.shields.io/badge/Telegram-Bot-26A5E4?logo=telegram&logoColor=white)
@@ -19,12 +19,13 @@ See the [3.0.0 changelog](CHANGELOG.md) for this release's updates.
 ## ✨ Features
 
 - **TikTok videos** — Download one video or submit multiple links.
-- **Universal links** — Download a single video or audio item from sites supported by yt-dlp. Paste a link into the bot or use `/download URL [SESSION]`; playlists are disabled. The `COOKIES` environment file is used by default.
+- **Universal links** — Paste a supported link for a provider, title, duration, and size preview before confirming the download. `/download URL [SESSION]` works too; playlists are disabled.
 - **TikTok posts and covers** — Save a video or photo post, or the cover of a video.
 - **Instagram content** — Download posts, profile pictures and information, highlights, or active stories available to the configured account.
 - **Highlight covers** — Download only the cover images from available Instagram highlights.
 - **Session selection** — Use the default environment cookie file or select a named private session.
 - **Private cookie sessions** — Add named Netscape cookie files in Telegram private chat for Instagram or universal downloads. The `.env` cookie paths remain the defaults.
+- **Quality preferences** — `/quality max`, `/quality 1080`, `/quality 720`, or `/quality 480` sets the cap for yt-dlp downloads. Maximum is the default.
 - **Private access** — Only configured Telegram IDs can use the bot. Instagram downloads are available in private chats only.
 - **Interactive menu** — Browse TikTok and Instagram guides with inline buttons using `/start` or `/help`.
 - **Live status cards** — Animated progress cards show percentage, elapsed time, and fetch, process, and send phases.
@@ -95,7 +96,8 @@ Telegram does not provide a live presence indicator for bots. An unexpected cras
 | `/start` | Shows the welcome message. |
 | `/help` | Opens the interactive command guide. |
 | `/status` | Shows uptime and current download activity. |
-| `/download URL [SESSION]` | Downloads a single media item from a site supported by yt-dlp. Pasting a link also starts a download. |
+| `/download URL [SESSION]` | Shows a preview, then downloads a single media item from a site supported by yt-dlp after confirmation. Pasting a link does the same. |
+| `/quality [max\|1080\|720\|480]` | Shows or changes the quality preference for yt-dlp downloads. The setting is kept in memory until restart. |
 | `/addcookies NAME` | Starts a private import of a named Netscape cookie file. Upload the file as a document after the command. |
 | `/video URL` | Downloads and sends one video (legacy command). |
 | `/videomult URL1 URL2` | Downloads multiple videos from space-separated links. |

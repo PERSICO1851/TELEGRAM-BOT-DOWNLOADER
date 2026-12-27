@@ -21,7 +21,7 @@ import instagram_compat  # Applies the tested 4.16.x stories/highlights query ba
 
 
 
-def download(URL, cookie_file: str | None = None) -> Path:
+def _validate_media_url(URL: str):
     parsed = urlsplit(URL)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
         raise ValueError("Use a public HTTP or HTTPS media link.")
@@ -35,6 +35,41 @@ def download(URL, cookie_file: str | None = None) -> Path:
         address = None
     if address is not None and (not address.is_global):
         raise ValueError("Links to local or private hosts are not supported.")
+
+
+def preview_media(URL: str, cookie_file: str | None = None) -> dict:
+    _validate_media_url(URL)
+    options = {
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "socket_timeout": 60,
+        "cookiefile": cookie_file if cookie_file is not None else cookies,
+    }
+    try:
+        with yt_dlp.YoutubeDL(options) as ydl:
+            info = ydl.extract_info(URL, download=False)
+    except DownloadError as err:
+        raise RuntimeError(f"Link preview failed: {err}") from err
+    return {
+        "title": info.get("title") or "Untitled media",
+        "provider": info.get("extractor_key") or info.get("extractor") or "Supported website",
+        "duration": info.get("duration"),
+        "size": info.get("filesize") or info.get("filesize_approx"),
+    }
+
+
+def download(URL, cookie_file: str | None = None, quality: str = "max") -> Path:
+    _validate_media_url(URL)
+    formats = {
+        "max": "bestvideo*+bestaudio/best",
+        "1080": "best[height<=1080]/best",
+        "720": "best[height<=720]/best",
+        "480": "best[height<=480]/best",
+    }
+    if quality not in formats:
+        quality = "max"
     selected_cookies = cookie_file if cookie_file is not None else cookies
     output_prefix = uuid.uuid4().hex
     ydl_opts = {
@@ -43,6 +78,7 @@ def download(URL, cookie_file: str | None = None) -> Path:
     "quiet": True,
     "socket_timeout": 600,
     "cookiefile" : selected_cookies,
+    "format": formats[quality],
     "allowed_protocols": ["http", "https", "ftp", "ftps", "m3u8", "m3u8_native", "http_dash_segments", "dash"],
     }
     file_path = None
@@ -55,8 +91,23 @@ def download(URL, cookie_file: str | None = None) -> Path:
             if partial.is_file():
                 partial.unlink(missing_ok=True)
         raise RuntimeError(f"Download failed: {err}")
+    except Exception:
+        for partial in TEMP_DIR.glob(f"{output_prefix}-*"):
+            if partial.is_file():
+                partial.unlink(missing_ok=True)
+        raise
 
     return file_path
+
+
+def cleanup_download(path: Path) -> None:
+    prefix = path.name.split("-", 1)[0]
+    if not re.fullmatch(r"[0-9a-f]{32}", prefix):
+        path.unlink(missing_ok=True)
+        return
+    for output in TEMP_DIR.glob(f"{prefix}-*"):
+        if output.is_file():
+            output.unlink(missing_ok=True)
 
 
 def download_tiktok_post(url: str, destination: Path, cover_only: bool = False) -> list[Path]:

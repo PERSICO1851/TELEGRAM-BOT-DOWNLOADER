@@ -23,12 +23,12 @@ from telegram.ext import (
     filters,
 )
 from downloader import (
-    download, download_tiktok_post, inloader, is_instagram_output,
+    cleanup_download, download, download_tiktok_post, inloader, is_instagram_output, preview_media,
 )
 from media_cleanup import forget_media, known_media, remember_media
 
 logger = logging.getLogger(__name__)
-BOT_VERSION = "3.0.0"
+BOT_VERSION = "3.5.0"
 BOT_STARTED_AT: float | None = None
 ACTIVE_OPERATIONS: dict[str, str] = {}
 PROGRESS_STARTED_AT: dict[tuple[int, int], float] = {}
@@ -199,6 +199,7 @@ async def post_init(application: Application) -> None:
         BotCommand("status", "Show bot activity and uptime"),
         BotCommand("video", "Download one TikTok video"),
         BotCommand("download", "Download from a supported website"),
+        BotCommand("quality", "Choose download quality"),
         BotCommand("addcookies", "Add another private cookie session"),
         BotCommand("videomult", "Download multiple TikTok videos"),
         BotCommand("cookies", "Import your private cookie file"),
@@ -212,34 +213,26 @@ async def post_init(application: Application) -> None:
 
 PANELS = {
     "home": (
-        f"🎬 <b>Social Downloader · v{BOT_VERSION}</b>\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
-        "🟢 <b>Bot online</b> · ready to download\n\n"
-        "🌐 <b>Universal</b> · Video and audio from supported sites\n"
-        "🎵 <b>TikTok</b> · Videos, photo posts and covers\n"
-        "📷 <b>Instagram</b> · Posts, profiles, highlights and covers\n\n"
-        "Paste a media link or pick a platform to get started.\n\n"
-        "Use <b>Live status</b> to see uptime and active downloads."
+        f"<b>◦ DOWNLOADER · v{BOT_VERSION}</b>\n"
+        "\nDrop a link here. I’ll identify the source and show a quick preview before downloading.\n\n"
+        "<code>VIDEO   ·   AUDIO   ·   PHOTOS</code>\n"
+        "\nChoose a section below to explore."
     ),
     "download": (
-        "🌐 <b>Universal downloads</b>\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
-        "Send a public media link or use:\n<code>/download URL [SESSION]</code>\n\n"
-        "Supports sites recognized by yt-dlp, including many video and audio providers.\n"
-        "Uses the default <code>COOKIES</code> file unless you select a saved session.\n"
-        "One link is downloaded per request; playlists are disabled."
+        "<b>◦ UNIVERSAL LINK</b>\n\n"
+        "Paste a supported link or send:\n<code>/download URL [SESSION]</code>\n\n"
+        "You’ll see the detected provider, title and duration. Confirm to download.\n"
+        "Default quality is <b>Maximum</b>. Playlists are off."
     ),
     "cookies": (
-        "🍪 <b>Private cookie sessions</b>\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
+        "<b>◦ COOKIE SESSIONS</b>\n\n"
         "The cookie file configured in <code>.env</code> remains the default. To add another account, send <code>/addcookies NAME</code>, then upload its Netscape-format cookie file as a document.\n\n"
         "Use the saved name with Instagram: <code>/instagram MODE USERNAME NAME</code>.\n"
         "For supported media sites, the <code>COOKIES</code> path in <code>.env</code> is the default; add a private session with <code>/addcookies NAME</code> and select it with <code>/download URL NAME</code>.\n\n"
         "Telegram's in-app browser does not let bots read website login cookies. Never send passwords or one-time codes."
     ),
     "tiktok": (
-        "🎵 <b>TikTok downloads</b>\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
+        "<b>◦ TIKTOK</b>\n\n"
         "<b>One video</b>\n<code>/video URL</code>\n\n"
         "<b>Multiple videos</b>\n<code>/videomult URL1 URL2</code>\n\n"
         "<b>Video or photo post</b>\n<code>/tiktokpost URL</code>\n\n"
@@ -247,8 +240,7 @@ PANELS = {
         "Paste full or short TikTok links. Files over 50 MB cannot be sent."
     ),
     "instagram": (
-        "📷 <b>Instagram downloads</b>\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
+        "<b>◦ INSTAGRAM</b>\n\n"
         "<code>/instagram MODE USERNAME [SESSION]</code>\n\n"
         "<b>Modes</b>\n"
         "• <code>allpost</code> · Profile posts\n"
@@ -259,13 +251,25 @@ PANELS = {
         "Images are bundled into ZIP files. Optional sessions use a configured cookie file."
     ),
     "cleanup": (
-        "🧹 <b>Media cleanup</b>\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
+        "<b>◦ MEDIA CLEANUP</b>\n\n"
         "Remove media messages this bot has recorded in the current chat.\n\n"
         "You will see the number of messages first and must confirm before anything is deleted.\n"
         "In groups, you and the bot need administrator access. Telegram limits deletion to recent messages."
     ),
 }
+
+
+QUALITY_LABELS = {"max": "Maximum", "1080": "1080p", "720": "720p", "480": "480p"}
+
+
+def settings_text(context: ContextTypes.DEFAULT_TYPE) -> str:
+    quality = context.user_data.get("quality", "max")
+    return (
+        "<b>◦ PREFERENCES</b>\n\n"
+        f"Download quality  ·  <b>{QUALITY_LABELS.get(quality, 'Maximum')}</b>\n\n"
+        "Maximum is selected by default. Lower limits can reduce file size and upload time.\n"
+        "Your choice stays in memory while the bot is running."
+    )
 
 
 def uptime_text() -> str:
@@ -298,19 +302,30 @@ def live_status_text() -> str:
     )
 
 
-def panel_keyboard(panel: str) -> InlineKeyboardMarkup:
+def panel_keyboard(panel: str, selected_quality: str = "max") -> InlineKeyboardMarkup:
     if panel == "home":
         return InlineKeyboardMarkup([
-            [InlineKeyboardButton("🌐 Universal download", callback_data="menu:download")],
             [
-                InlineKeyboardButton("🎵 TikTok", callback_data="menu:tiktok"),
-                InlineKeyboardButton("📷 Instagram", callback_data="menu:instagram"),
+                InlineKeyboardButton("↗  Universal link", callback_data="menu:download"),
             ],
             [
-                InlineKeyboardButton("🟢 Live status", callback_data="menu:status"),
-                InlineKeyboardButton("🧹 Clean media", callback_data="menu:cleanup"),
+                InlineKeyboardButton("♪  TikTok", callback_data="menu:tiktok"),
+                InlineKeyboardButton("◎  Instagram", callback_data="menu:instagram"),
             ],
-            [InlineKeyboardButton("🍪 Import cookies", callback_data="menu:cookies")],
+            [
+                InlineKeyboardButton("⚙  Preferences", callback_data="menu:settings"),
+                InlineKeyboardButton("◉  Status", callback_data="menu:status"),
+            ],
+            [InlineKeyboardButton("⌫  Clean media", callback_data="menu:cleanup")],
+        ])
+    if panel == "settings":
+        return InlineKeyboardMarkup([
+            [InlineKeyboardButton(("✓ " if selected_quality == "max" else "") + "MAX", callback_data="quality:max"),
+             InlineKeyboardButton(("✓ " if selected_quality == "1080" else "") + "1080p", callback_data="quality:1080")],
+            [InlineKeyboardButton(("✓ " if selected_quality == "720" else "") + "720p", callback_data="quality:720"),
+             InlineKeyboardButton(("✓ " if selected_quality == "480" else "") + "480p", callback_data="quality:480")],
+            [InlineKeyboardButton("🍪 Cookie sessions", callback_data="menu:cookies")],
+            [InlineKeyboardButton("‹ Home", callback_data="menu:home")],
         ])
     if panel == "cleanup":
         return InlineKeyboardMarkup([
@@ -343,7 +358,7 @@ def progress_text(title: str, detail: str, completed: int, total: int, spinner: 
     bar = "▰" * filled + "▱" * (16 - filled)
     detail_lower = detail.lower()
     active = 3 if completed >= total or any(word in detail_lower for word in ("complete", "finished")) else (
-        0 if any(word in detail_lower for word in ("download", "connect", "fetch", "check")) else (
+        0 if any(word in detail_lower for word in ("download", "connect", "fetch", "check", "inspect")) else (
         1 if any(word in detail_lower for word in ("pack", "zip", "prepar", "archive")) else 2
         )
     )
@@ -445,19 +460,54 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
 
 
+async def quality_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not autho(update):
+        return
+    if context.args:
+        quality = context.args[0].lower().removesuffix("p")
+        if quality not in QUALITY_LABELS:
+            await notify(update.effective_message, "⚠️", "Choose a quality", "Use /quality max, /quality 1080, /quality 720, or /quality 480.")
+            return
+        context.user_data["quality"] = quality
+    await update.effective_message.reply_text(
+        settings_text(context), parse_mode="HTML",
+        reply_markup=panel_keyboard("settings", context.user_data.get("quality", "max"))
+    )
+
+
+async def set_quality(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    if not query:
+        return
+    if not autho(update):
+        await query.answer("Access denied.")
+        return
+    quality = (query.data or "").removeprefix("quality:")
+    if quality not in QUALITY_LABELS:
+        await query.answer("Unknown quality.", show_alert=True)
+        return
+    context.user_data["quality"] = quality
+    await query.answer(f"Quality set to {QUALITY_LABELS[quality]}.")
+    await query.edit_message_text(
+        settings_text(context), parse_mode="HTML",
+        reply_markup=panel_keyboard("settings", quality)
+    )
+
+
 async def navigate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     if not autho(update):
         await query.answer("Access denied.")
         return
     panel = (query.data or "").removeprefix("menu:")
-    if panel != "status" and panel not in PANELS:
+    if panel != "status" and panel not in PANELS and panel != "settings":
         await query.answer()
         return
     await query.answer()
     await query.edit_message_text(
-        live_status_text() if panel == "status" else PANELS[panel],
-        parse_mode="HTML", reply_markup=panel_keyboard(panel)
+        live_status_text() if panel == "status" else settings_text(context) if panel == "settings" else PANELS[panel],
+        parse_mode="HTML",
+        reply_markup=panel_keyboard(panel, context.user_data.get("quality", "max"))
     )
 
 
@@ -482,7 +532,7 @@ async def video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         try:
             path_video = await run_with_progress(
                 status, "TikTok video", "Downloading video", 0, 2,
-                asyncio.to_thread(download, URL[1]),
+                asyncio.to_thread(download, URL[1], None, context.user_data.get("quality", "max")),
             )
             if path_video.stat().st_size > MAX_UPLOAD_SIZE:
                 await update_progress(status, "TikTok video", "Video exceeds Telegram's upload limit", 2, 2, "⚠️")
@@ -499,7 +549,7 @@ async def video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await update_progress(status, "TikTok video", str(err), 2, 2, "❌")
         finally:
             if path_video:
-                path_video.unlink(missing_ok=True) # delete the files from disk
+                cleanup_download(path_video)
     else:
         await notify(update.message, "⚠️", "Missing link", "Use /video URL to download a video.")
 
@@ -543,12 +593,97 @@ async def universal_download(update: Update, context: ContextTypes.DEFAULT_TYPE)
             await notify(message, "⚠️", "Cookie session not found", "Use /addcookies NAME to add a private session first.")
             return
         cookie_file = str(candidate)
-    status_message = await start_progress(message, "Universal download", "Checking media link", 2)
+    status_message = await start_progress(message, "Link preview", "Inspecting provider", 1)
+    try:
+        info = await run_with_progress(
+            status_message, "Link preview", "Inspecting provider", 0, 1,
+            asyncio.to_thread(preview_media, url, cookie_file),
+        )
+    except (RuntimeError, ValueError, OSError) as err:
+        await update_progress(status_message, "Preview unavailable", str(err), 1, 1, "❌")
+        return
+
+    title = str(info.get("title") or "Untitled media")[:180]
+    provider = str(info.get("provider") or "Supported website")[:80]
+    duration = info.get("duration")
+    duration_text = "Unknown"
+    if isinstance(duration, (int, float)):
+        minutes, seconds = divmod(max(0, int(duration)), 60)
+        duration_text = f"{minutes}:{seconds:02d}"
+    size = info.get("size")
+    size_text = f"{size / 1_000_000:.1f} MB" if isinstance(size, (int, float)) else "Not provided"
+    quality = context.user_data.get("quality", "max")
+    token = secrets.token_urlsafe(7)
+    context.user_data["pending_download"] = {
+        "token": token,
+        "url": url,
+        "session": session,
+        "quality": quality,
+        "expires": time.monotonic() + 300,
+    }
+    PROGRESS_STARTED_AT.pop((status_message.chat_id, status_message.message_id), None)
+    await status_message.edit_text(
+        "<b>◦ DOWNLOAD PREVIEW</b>\n\n"
+        f"<b>{escape(title)}</b>\n\n"
+        f"Source  ·  {escape(provider)}\n"
+        f"Length  ·  {escape(duration_text)}\n"
+        f"Size  ·  {escape(size_text)}\n"
+        f"Quality  ·  {escape(QUALITY_LABELS.get(quality, 'Maximum'))}\n\n"
+        "Ready when you are.",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("⬇  Download", callback_data=f"media:download:{token}"),
+            InlineKeyboardButton("Cancel", callback_data=f"media:cancel:{token}"),
+        ]]),
+    )
+
+
+async def confirm_download(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    message = update.effective_message
+    user = update.effective_user
+    if not query or not message or not user:
+        return
+    if not autho(update):
+        await query.answer("Access denied.")
+        return
+    _, action, token = (query.data or "").split(":", 2)
+    pending = context.user_data.get("pending_download")
+    if not pending or pending.get("token") != token or pending.get("expires", 0) < time.monotonic():
+        context.user_data.pop("pending_download", None)
+        await query.answer("Preview expired. Send the link again.", show_alert=True)
+        await query.edit_message_reply_markup(reply_markup=None)
+        return
+    context.user_data.pop("pending_download", None)
+    await query.answer()
+    if action == "cancel":
+        await query.edit_message_reply_markup(reply_markup=None)
+        await query.edit_message_text("Download cancelled.")
+        return
+
+    cookie_file = None
+    session = pending.get("session")
+    if session:
+        from config import INSTAGRAM_SESSIONS_DIR
+        candidate = INSTAGRAM_SESSIONS_DIR / f"telegram-{user.id}-{session}.txt"
+        if not candidate.is_file():
+            await query.edit_message_reply_markup(reply_markup=None)
+            await query.edit_message_text("Cookie session not found. Add it again with /addcookies.")
+            return
+        cookie_file = str(candidate)
+    await query.edit_message_reply_markup(reply_markup=None)
+    PROGRESS_STARTED_AT[(message.chat_id, message.message_id)] = time.monotonic()
+    await deliver_universal(message, pending["url"], cookie_file, pending.get("quality", "max"))
+
+
+async def deliver_universal(message, url: str, cookie_file: str | None, quality: str) -> None:
+    status_message = message
     path_video = None
+    await update_progress(status_message, "Universal download", "Downloading at selected quality", 0, 2)
     try:
         path_video = await run_with_progress(
-            status_message, "Universal download", "Downloading from provider", 0, 2,
-            asyncio.to_thread(download, url, cookie_file),
+            status_message, "Universal download", "Downloading media", 0, 2,
+            asyncio.to_thread(download, url, cookie_file, quality),
         )
         if path_video.stat().st_size > MAX_UPLOAD_SIZE:
             await update_progress(status_message, "Universal download", "File exceeds Telegram's upload limit", 2, 2, "⚠️")
@@ -560,10 +695,12 @@ async def universal_download(update: Update, context: ContextTypes.DEFAULT_TYPE)
         track_media(sent_message)
         await update_progress(status_message, "Universal download", "Complete", 2, 2, "✅")
     except (RuntimeError, ValueError, OSError) as err:
-        await update_progress(status_message, "Universal download failed", str(err), 2, 2, "❌")
+        await update_progress(status_message, "Download failed", str(err), 2, 2, "❌")
+    except (TimedOut, TelegramError):
+        await update_progress(status_message, "Upload failed", "Telegram could not send the file.", 2, 2, "❌")
     finally:
         if path_video:
-            path_video.unlink(missing_ok=True)
+            cleanup_download(path_video)
 
 
 async def text_link_download(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -619,7 +756,7 @@ async def receive_cookies(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         os.chmod(temporary, 0o600)
         temporary.replace(target)
         context.user_data.pop("cookie_session_pending", None)
-        await notify(message, "✅", "Cookie session saved", "Universal downloads will try it automatically. Instagram can select it by name.")
+        await notify(message, "✅", "Cookie session saved", "Select it by name for universal or Instagram downloads.")
     except (TelegramError, OSError, ValueError) as err:
         temporary.unlink(missing_ok=True)
         await notify(message, "❌", "Cookie import failed", str(err))
@@ -642,7 +779,7 @@ async def videomult(update: Update,context: ContextTypes.DEFAULT_TYPE) -> None:
             try:
                 path_video = await run_with_progress(
                     status, "TikTok batch", f"Downloading video {index}/{len(urls)}", completed, total,
-                    asyncio.to_thread(download, url),
+                    asyncio.to_thread(download, url, None, context.user_data.get("quality", "max")),
                 )
                 completed += 1
                 if path_video.stat().st_size > MAX_UPLOAD_SIZE:
@@ -669,7 +806,7 @@ async def videomult(update: Update,context: ContextTypes.DEFAULT_TYPE) -> None:
                 )
             finally:
                 if path_video:
-                    path_video.unlink(missing_ok=True)
+                    cleanup_download(path_video)
         await update_progress(
             status, "TikTok batch complete",
             f"Sent · {sent_count} · Failed · {failed} · Over limit · {skipped}", total, total,
@@ -965,7 +1102,10 @@ def main() -> None:
     app.add_handler(CommandHandler("start",start))
     app.add_handler(CommandHandler("help",start))
     app.add_handler(CommandHandler("status", status))
-    app.add_handler(CallbackQueryHandler(navigate, pattern=r"^menu:(home|tiktok|instagram|download|cookies|cleanup|status)$"))
+    app.add_handler(CommandHandler("quality", quality_command))
+    app.add_handler(CallbackQueryHandler(navigate, pattern=r"^menu:(home|tiktok|instagram|download|cookies|cleanup|status|settings)$"))
+    app.add_handler(CallbackQueryHandler(set_quality, pattern=r"^quality:(max|1080|720|480)$"))
+    app.add_handler(CallbackQueryHandler(confirm_download, pattern=r"^media:(download|cancel):[A-Za-z0-9_-]+$"))
     app.add_handler(CallbackQueryHandler(menu_action, pattern=r"^action:clearmedia$"))
     app.add_handler(CallbackQueryHandler(
         confirm_clearmedia, pattern=r"^media-clean:(confirm|cancel):[A-Za-z0-9_-]+$"
