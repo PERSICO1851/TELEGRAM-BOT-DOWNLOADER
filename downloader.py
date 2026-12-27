@@ -35,9 +35,10 @@ def download(URL, cookie_file: str | None = None) -> Path:
         address = None
     if address is not None and (not address.is_global):
         raise ValueError("Links to local or private hosts are not supported.")
-    selected_cookies = cookie_file or cookies
+    selected_cookies = cookie_file if cookie_file is not None else cookies
+    output_prefix = uuid.uuid4().hex
     ydl_opts = {
-    "outtmpl": str(TEMP_DIR / f"{uuid.uuid4().hex}-%(id)s.%(ext)s"),
+    "outtmpl": str(TEMP_DIR / f"{output_prefix}-%(id)s.%(ext)s"),
     "noplaylist": True,
     "quiet": True,
     "socket_timeout": 600,
@@ -50,9 +51,33 @@ def download(URL, cookie_file: str | None = None) -> Path:
             info = ydl.extract_info(URL,download=True)
             file_path = Path(ydl.prepare_filename(info))
     except DownloadError as err:
+        for partial in TEMP_DIR.glob(f"{output_prefix}-*"):
+            if partial.is_file():
+                partial.unlink(missing_ok=True)
         raise RuntimeError(f"Download failed: {err}")
 
     return file_path
+
+
+def download_with_cookie_fallback(URL: str, user_id: int) -> Path:
+    """Try the configured default cookies first, then this user's added cookie sessions."""
+    cookie_files: list[str | None] = [cookies] if cookies else []
+    prefix = f"telegram-{user_id}-"
+    if INSTAGRAM_SESSIONS_DIR.is_dir():
+        cookie_files.extend(
+            str(path) for path in sorted(INSTAGRAM_SESSIONS_DIR.glob(f"{prefix}*.txt"))
+            if path.is_file() and str(path) != cookies
+        )
+    cookie_files.append(None)
+    last_error: Exception | None = None
+    for cookie_file in cookie_files:
+        try:
+            return download(URL, cookie_file)
+        except (RuntimeError, ValueError, OSError) as err:
+            last_error = err
+    if last_error is not None:
+        raise last_error
+    raise RuntimeError("No cookie session could download this link.")
 
 
 def download_tiktok_post(url: str, destination: Path, cover_only: bool = False) -> list[Path]:

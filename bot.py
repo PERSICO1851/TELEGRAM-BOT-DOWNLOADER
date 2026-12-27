@@ -23,7 +23,7 @@ from telegram.ext import (
     filters,
 )
 from downloader import (
-    download, download_tiktok_post, inloader, is_instagram_output,
+    download_with_cookie_fallback, download_tiktok_post, inloader, is_instagram_output,
 )
 from media_cleanup import forget_media, known_media, remember_media
 
@@ -223,9 +223,9 @@ PANELS = {
     "download": (
         "🌐 <b>Universal downloads</b>\n"
         "━━━━━━━━━━━━━━━━━━\n\n"
-        "Send a public media link or use:\n<code>/download URL [SESSION]</code>\n\n"
+        "Send a public media link or use:\n<code>/download URL</code>\n\n"
         "Supports sites recognized by yt-dlp, including many video and audio providers.\n"
-        "Private, login-only or unsupported links may need your own cookie file.\n"
+        "The bot tries your default <code>COOKIES</code> file, then each cookie session you added, and stops at the first successful download.\n"
         "One link is downloaded per request; playlists are disabled."
     ),
     "cookies": (
@@ -233,7 +233,7 @@ PANELS = {
         "━━━━━━━━━━━━━━━━━━\n\n"
         "The cookie file configured in <code>.env</code> remains the default. To add another account, send <code>/addcookies NAME</code>, then upload its Netscape-format cookie file as a document.\n\n"
         "Use the saved name with Instagram: <code>/instagram MODE USERNAME NAME</code>.\n"
-        "For other supported sites, the <code>COOKIES</code> path in <code>.env</code> is the default. Add a private session with <code>/addcookies NAME</code>, then select it with <code>/download URL NAME</code>.\n\n"
+        "For supported media sites, your <code>COOKIES</code> path in <code>.env</code> is tried first, followed by every private session you added.\n\n"
         "Telegram's in-app browser does not let bots read website login cookies. Never send passwords or one-time codes."
     ),
     "tiktok": (
@@ -459,7 +459,7 @@ async def video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         try:
             path_video = await run_with_progress(
                 status, "TikTok video", "Downloading video", 0, 2,
-                asyncio.to_thread(download, URL[1]),
+                asyncio.to_thread(download_with_cookie_fallback, URL[1], update.effective_user.id),
             )
             if path_video.stat().st_size > MAX_UPLOAD_SIZE:
                 await update_progress(status, "TikTok video", "Video exceeds Telegram's upload limit", 2, 2, "⚠️")
@@ -503,26 +503,16 @@ async def universal_download(update: Update, context: ContextTypes.DEFAULT_TYPE)
     urls = [args[0]] if args else message_urls(message)
     if not args and not urls:
         return
-    session = args[1] if len(args) == 2 else None
-    if len(urls) != 1 or len(args) > 2 or (session and not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", session)):
-        await notify(message, "⚠️", "Send one media link", "Use /download URL [SESSION]. Playlists are disabled.")
+    if len(urls) != 1 or len(args) > 1:
+        await notify(message, "⚠️", "Send one media link", "Use /download URL. Playlists are disabled.")
         return
     url = urls[0]
-    cookie_file = None
-    if session:
-        from config import INSTAGRAM_SESSIONS_DIR
-        user = update.effective_user
-        candidate = INSTAGRAM_SESSIONS_DIR / f"telegram-{user.id}-{session}.txt" if user else None
-        if candidate is None or not candidate.is_file():
-            await notify(message, "⚠️", "Cookie session not found", "Use /addcookies NAME to add a private session first.")
-            return
-        cookie_file = str(candidate)
     status_message = await start_progress(message, "Universal download", "Checking media link", 2)
     path_video = None
     try:
         path_video = await run_with_progress(
             status_message, "Universal download", "Downloading from provider", 0, 2,
-            asyncio.to_thread(download, url, cookie_file),
+            asyncio.to_thread(download_with_cookie_fallback, url, update.effective_user.id),
         )
         if path_video.stat().st_size > MAX_UPLOAD_SIZE:
             await update_progress(status_message, "Universal download", "File exceeds Telegram's upload limit", 2, 2, "⚠️")
@@ -593,7 +583,7 @@ async def receive_cookies(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         os.chmod(temporary, 0o600)
         temporary.replace(target)
         context.user_data.pop("cookie_session_pending", None)
-        await notify(message, "✅", "Cookie session saved", f"Use it with /instagram MODE USERNAME {session}.")
+        await notify(message, "✅", "Cookie session saved", "Universal downloads will try it automatically. Instagram can select it by name.")
     except (TelegramError, OSError, ValueError) as err:
         temporary.unlink(missing_ok=True)
         await notify(message, "❌", "Cookie import failed", str(err))
@@ -616,7 +606,7 @@ async def videomult(update: Update,context: ContextTypes.DEFAULT_TYPE) -> None:
             try:
                 path_video = await run_with_progress(
                     status, "TikTok batch", f"Downloading video {index}/{len(urls)}", completed, total,
-                    asyncio.to_thread(download, url),
+                    asyncio.to_thread(download_with_cookie_fallback, url, update.effective_user.id),
                 )
                 completed += 1
                 if path_video.stat().st_size > MAX_UPLOAD_SIZE:
