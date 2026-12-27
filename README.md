@@ -19,15 +19,15 @@ See the [3.0.0 changelog](CHANGELOG.md) for this release's updates.
 ## ✨ Features
 
 - **TikTok videos** — Download one video or submit multiple links.
-- **Universal links** — Download a single video or audio item from sites supported by yt-dlp. Paste a link into the bot or use `/download URL`; playlists are disabled. The bot tries the `COOKIES` environment file first, then all cookie sessions added by that Telegram user, and stops on success.
+- **Universal links** — Download a single video or audio item from sites supported by yt-dlp. Paste a link into the bot or use `/download URL [SESSION]`; playlists are disabled. The `COOKIES` environment file is used by default.
 - **TikTok posts and covers** — Save a video or photo post, or the cover of a video.
 - **Instagram content** — Download posts, profile pictures and information, highlights, or active stories available to the configured account.
 - **Highlight covers** — Download only the cover images from available Instagram highlights.
-- **Session selection** — Instagram commands try the default cookie file first and then all private sessions added by that user; an optional name still selects one session explicitly.
+- **Session selection** — Use the default environment cookie file or select a named private session.
 - **Private cookie sessions** — Add named Netscape cookie files in Telegram private chat for Instagram or universal downloads. The `.env` cookie paths remain the defaults.
 - **Private access** — Only configured Telegram IDs can use the bot. Instagram downloads are available in private chats only.
 - **Interactive menu** — Browse TikTok and Instagram guides with inline buttons using `/start` or `/help`.
-- **Live status cards** — Every download updates one animated card through fetching, packaging, and sending.
+- **Live status cards** — Animated progress cards show percentage, elapsed time, and fetch, process, and send phases.
 - **Activity dashboard** — `/status` shows whether the bot is online, its uptime, and active operations.
 - **Instagram archives** — Photos and videos are bundled into numbered ZIP files under Telegram's upload limit.
 - **Temporary storage** — Files are removed after the request finishes. Files over 50 MB are skipped.
@@ -95,14 +95,14 @@ Telegram does not provide a live presence indicator for bots. An unexpected cras
 | `/start` | Shows the welcome message. |
 | `/help` | Opens the interactive command guide. |
 | `/status` | Shows uptime and current download activity. |
-| `/download URL` | Downloads a single media item from a site supported by yt-dlp. Pasting a link also starts a download and automatically tries available cookie sessions. |
+| `/download URL [SESSION]` | Downloads a single media item from a site supported by yt-dlp. Pasting a link also starts a download. |
 | `/addcookies NAME` | Starts a private import of a named Netscape cookie file. Upload the file as a document after the command. |
 | `/video URL` | Downloads and sends one video (legacy command). |
 | `/videomult URL1 URL2` | Downloads multiple videos from space-separated links. |
 | `/tiktokpost URL` | Downloads one TikTok video or photo post. Photo slides are bundled into ZIP files. |
 | `/tiktokcover URL` | Downloads the cover of a TikTok video. |
-| `/instagram MODE USERNAME [SESSION]` | Downloads Instagram content, trying all of your sessions unless a name is specified. |
-| `/highlightcover USERNAME [SESSION]` | Downloads highlight covers, trying all of your sessions unless a name is specified. |
+| `/instagram MODE USERNAME [SESSION]` | Downloads Instagram content using the default or named session. |
+| `/highlightcover USERNAME [SESSION]` | Downloads highlight covers using the default or named session. |
 | `/clearmedia` | Asks for confirmation, then removes recorded media from the current chat. |
 
 ### Media cleanup
@@ -132,7 +132,7 @@ Telegram generally allows deletion only within 48 hours. Bots cannot fetch the f
 /instagram stories example_user work
 ```
 
-Replace the example links and usernames with content you are authorized to download. The last example uses `sessions/work.txt`. For an uploaded Telegram session, use its name with Instagram, such as `/instagram stories example_user work`. Universal downloads try all of that user's uploaded sessions automatically.
+Replace the example links and usernames with content you are authorized to download. The last example uses `sessions/work.txt`. For an uploaded Telegram session, use its name with Instagram or a universal link, such as `/instagram stories example_user work` or `/download URL work`.
 
 Telegram's in-app browser does not expose website login cookies to bots. Cookie sessions must be exported by the account owner in Netscape format and uploaded as a document in the bot's private chat. The bot never asks for account passwords or one-time codes. `/addcookies NAME` stores the additional session privately for that Telegram user; it does not replace `COOKIES` or `INSTAGRAM_COOKIES`.
 

@@ -23,7 +23,7 @@ from telegram.ext import (
     filters,
 )
 from downloader import (
-    download_with_cookie_fallback, download_tiktok_post, inloader, is_instagram_output,
+    download, download_tiktok_post, inloader, is_instagram_output,
 )
 from media_cleanup import forget_media, known_media, remember_media
 
@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 BOT_VERSION = "3.0.0"
 BOT_STARTED_AT: float | None = None
 ACTIVE_OPERATIONS: dict[str, str] = {}
+PROGRESS_STARTED_AT: dict[tuple[int, int], float] = {}
 
 
 async def set_profile_status(application: Application, online: bool) -> None:
@@ -223,9 +224,9 @@ PANELS = {
     "download": (
         "🌐 <b>Universal downloads</b>\n"
         "━━━━━━━━━━━━━━━━━━\n\n"
-        "Send a public media link or use:\n<code>/download URL</code>\n\n"
+        "Send a public media link or use:\n<code>/download URL [SESSION]</code>\n\n"
         "Supports sites recognized by yt-dlp, including many video and audio providers.\n"
-        "The bot tries your default <code>COOKIES</code> file, then each cookie session you added, and stops at the first successful download.\n"
+        "Uses the default <code>COOKIES</code> file unless you select a saved session.\n"
         "One link is downloaded per request; playlists are disabled."
     ),
     "cookies": (
@@ -233,7 +234,7 @@ PANELS = {
         "━━━━━━━━━━━━━━━━━━\n\n"
         "The cookie file configured in <code>.env</code> remains the default. To add another account, send <code>/addcookies NAME</code>, then upload its Netscape-format cookie file as a document.\n\n"
         "Use the saved name with Instagram: <code>/instagram MODE USERNAME NAME</code>.\n"
-        "For supported media sites, your <code>COOKIES</code> path in <code>.env</code> is tried first, followed by every private session you added.\n\n"
+        "For supported media sites, the <code>COOKIES</code> path in <code>.env</code> is the default; add a private session with <code>/addcookies NAME</code> and select it with <code>/download URL NAME</code>.\n\n"
         "Telegram's in-app browser does not let bots read website login cookies. Never send passwords or one-time codes."
     ),
     "tiktok": (
@@ -333,30 +334,52 @@ async def notify(message, icon: str, title: str, detail: str | None = None) -> N
     await message.reply_text(text, parse_mode="HTML")
 
 
-def progress_text(title: str, detail: str, completed: int, total: int, spinner: str = "⏳") -> str:
+def progress_text(title: str, detail: str, completed: int, total: int, spinner: str = "⏳",
+                  elapsed: int = 0) -> str:
     total = max(total, 1)
     completed = min(max(completed, 0), total)
-    filled = round(12 * completed / total)
-    bar = "█" * filled + "░" * (12 - filled)
+    percent = round(100 * completed / total)
+    filled = round(16 * completed / total)
+    bar = "▰" * filled + "▱" * (16 - filled)
+    detail_lower = detail.lower()
+    active = 3 if completed >= total or any(word in detail_lower for word in ("complete", "finished")) else (
+        0 if any(word in detail_lower for word in ("download", "connect", "fetch", "check")) else (
+        1 if any(word in detail_lower for word in ("pack", "zip", "prepar", "archive")) else 2
+        )
+    )
+    phases = ["FETCH", "PROCESS", "SEND"]
+    phase_line = "  ".join(
+        f"{'✓' if index < active else spinner if index == active else '○'} {phase}"
+        for index, phase in enumerate(phases)
+    )
+    minutes, seconds = divmod(max(elapsed, 0), 60)
     return (
-        f"<b>{escape(title)}</b>\n"
-        f"<code>{bar}</code> {completed}/{total}\n"
-        f"{spinner} {escape(detail)}"
+        f"<b>╭─ 🎬 {escape(title)}</b>\n"
+        f"<code>│ {bar}  {percent:3d}%</code>\n"
+        f"<code>│ {phase_line}</code>\n"
+        f"<code>╰─ ⏱ {minutes:02d}:{seconds:02d}</code>\n"
+        f"\n{spinner}  <b>{escape(detail)}</b>"
     )
 
 
 async def start_progress(message, title: str, detail: str, total: int):
-    return await message.reply_text(progress_text(title, detail, 0, total), parse_mode="HTML")
+    status_message = await message.reply_text(progress_text(title, detail, 0, total), parse_mode="HTML")
+    PROGRESS_STARTED_AT[(status_message.chat_id, status_message.message_id)] = time.monotonic()
+    return status_message
 
 
 async def update_progress(status_message, title: str, detail: str, completed: int, total: int,
                           spinner: str = "⏳") -> None:
     try:
+        started = PROGRESS_STARTED_AT.get((status_message.chat_id, status_message.message_id), time.monotonic())
         await status_message.edit_text(
-            progress_text(title, detail, completed, total, spinner), parse_mode="HTML"
+            progress_text(title, detail, completed, total, spinner,
+                          int(time.monotonic() - started)), parse_mode="HTML"
         )
     except TelegramError:
         logger.debug("Could not update the Telegram download status message.")
+    if completed >= total or spinner in {"✅", "❌", "⚠️", "ℹ️"}:
+        PROGRESS_STARTED_AT.pop((status_message.chat_id, status_message.message_id), None)
 
 
 async def run_with_progress(status_message, title: str, detail: str, completed: int, total: int,
@@ -459,7 +482,7 @@ async def video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         try:
             path_video = await run_with_progress(
                 status, "TikTok video", "Downloading video", 0, 2,
-                asyncio.to_thread(download_with_cookie_fallback, URL[1], update.effective_user.id),
+                asyncio.to_thread(download, URL[1]),
             )
             if path_video.stat().st_size > MAX_UPLOAD_SIZE:
                 await update_progress(status, "TikTok video", "Video exceeds Telegram's upload limit", 2, 2, "⚠️")
@@ -503,16 +526,29 @@ async def universal_download(update: Update, context: ContextTypes.DEFAULT_TYPE)
     urls = [args[0]] if args else message_urls(message)
     if not args and not urls:
         return
-    if len(urls) != 1 or len(args) > 1:
-        await notify(message, "⚠️", "Send one media link", "Use /download URL. Playlists are disabled.")
+    session = args[1] if len(args) == 2 else None
+    if len(urls) != 1 or len(args) > 2:
+        await notify(message, "⚠️", "Send one media link", "Use /download URL [SESSION]. Playlists are disabled.")
         return
     url = urls[0]
+    cookie_file = None
+    if session:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", session):
+            await notify(message, "⚠️", "Invalid session name", "Use only letters, numbers, underscores, and hyphens.")
+            return
+        from config import INSTAGRAM_SESSIONS_DIR
+        user = update.effective_user
+        candidate = INSTAGRAM_SESSIONS_DIR / f"telegram-{user.id}-{session}.txt" if user else None
+        if candidate is None or not candidate.is_file():
+            await notify(message, "⚠️", "Cookie session not found", "Use /addcookies NAME to add a private session first.")
+            return
+        cookie_file = str(candidate)
     status_message = await start_progress(message, "Universal download", "Checking media link", 2)
     path_video = None
     try:
         path_video = await run_with_progress(
             status_message, "Universal download", "Downloading from provider", 0, 2,
-            asyncio.to_thread(download_with_cookie_fallback, url, update.effective_user.id),
+            asyncio.to_thread(download, url, cookie_file),
         )
         if path_video.stat().st_size > MAX_UPLOAD_SIZE:
             await update_progress(status_message, "Universal download", "File exceeds Telegram's upload limit", 2, 2, "⚠️")
@@ -606,7 +642,7 @@ async def videomult(update: Update,context: ContextTypes.DEFAULT_TYPE) -> None:
             try:
                 path_video = await run_with_progress(
                     status, "TikTok batch", f"Downloading video {index}/{len(urls)}", completed, total,
-                    asyncio.to_thread(download_with_cookie_fallback, url, update.effective_user.id),
+                    asyncio.to_thread(download, url),
                 )
                 completed += 1
                 if path_video.stat().st_size > MAX_UPLOAD_SIZE:
