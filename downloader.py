@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 from urllib.parse import urlsplit
 import yt_dlp
 from yt_dlp.utils import DownloadError
@@ -20,13 +21,28 @@ import instagram_compat  # Applies the tested 4.16.x stories/highlights query ba
 
 
 
-def download(URL) -> Path:
+def download(URL, cookie_file: str | None = None) -> Path:
+    parsed = urlsplit(URL)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("Use a public HTTP or HTTPS media link.")
+    host = parsed.hostname.rstrip(".").lower()
+    if host in {"localhost", "localhost.localdomain"} or host.endswith((".localhost", ".local", ".internal")):
+        raise ValueError("Links to local or private hosts are not supported.")
+    try:
+        import ipaddress
+        address = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        address = None
+    if address is not None and (not address.is_global):
+        raise ValueError("Links to local or private hosts are not supported.")
+    selected_cookies = cookie_file or cookies
     ydl_opts = {
-    "outtmpl": str(TEMP_DIR / "%(id)s.%(ext)s"),
+    "outtmpl": str(TEMP_DIR / f"{uuid.uuid4().hex}-%(id)s.%(ext)s"),
     "noplaylist": True,
     "quiet": True,
     "socket_timeout": 600,
-    "cookiefile" : (cookies)
+    "cookiefile" : selected_cookies,
+    "allowed_protocols": ["http", "https", "ftp", "ftps", "m3u8", "m3u8_native", "http_dash_segments", "dash"],
     }
     file_path = None
     try:
@@ -34,7 +50,7 @@ def download(URL) -> Path:
             info = ydl.extract_info(URL,download=True)
             file_path = Path(ydl.prepare_filename(info))
     except DownloadError as err:
-        raise RuntimeError(f"TikTok download error: {err}")
+        raise RuntimeError(f"Download failed: {err}")
 
     return file_path
 
@@ -134,7 +150,8 @@ def is_instagram_output(path: Path) -> bool:
 
 
 def inloader(profile: str, mode: str, destination: Path | None = None,
-             session: str | None = None, warnings: list[str] | None = None) -> Path:
+             session: str | None = None, warnings: list[str] | None = None,
+             session_owner: int | None = None) -> Path:
     if mode not in {"allpost", "userprofile", "highlights", "highlightcovers", "stories"}:
         raise ValueError("Invalid Instagram mode.")
     profile = profile.removeprefix("@")
@@ -143,7 +160,11 @@ def inloader(profile: str, mode: str, destination: Path | None = None,
     if session is not None and not re.fullmatch(r"[A-Za-z0-9_-]+", session):
         raise ValueError("Invalid session name.")
 
-    cookie_file = INSTAGRAM_COOKIES if session is None else INSTAGRAM_SESSIONS_DIR / f"{session}.txt"
+    if session_owner is not None and session is not None:
+        private_file = INSTAGRAM_SESSIONS_DIR / f"telegram-{session_owner}-{session}.txt"
+        cookie_file = private_file if private_file.is_file() else INSTAGRAM_SESSIONS_DIR / f"{session}.txt"
+    else:
+        cookie_file = INSTAGRAM_COOKIES if session is None else INSTAGRAM_SESSIONS_DIR / f"{session}.txt"
     jar = MozillaCookieJar(str(cookie_file))
     try:
         jar.load(ignore_discard=True, ignore_expires=True)

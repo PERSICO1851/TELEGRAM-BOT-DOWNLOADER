@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0
+
+- Added universal single-item downloads through yt-dlp, including automatic downloads when a supported media URL is pasted into chat.
+- Added per-user named cookie imports with `/addcookies`; uploaded Netscape cookie files can be selected for universal or Instagram downloads.
+- Kept the `.env` cookie files as the default sessions and added dedicated menu panels for universal links and cookie help.
+- Added URL scheme and local host checks for universal downloads and isolated output filenames for concurrent requests.
+- Updated bot descriptions and documentation for the v3.0 commands and cookie workflow.
+
 ## 2.0.0
 
 - Added a live bot status panel with version, uptime, and active download stages.
